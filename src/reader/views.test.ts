@@ -1,0 +1,241 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { parseStoredSettings } from "../hooks/useTheme";
+import type { ReflowLayout } from "./types";
+import {
+  buildFixedView,
+  buildReflowView,
+  cleanupIframe,
+  createChapterIframe,
+  destroyView,
+  imageSourceAt,
+  measureFixedBlock,
+  paneSide,
+  type ViewContext,
+} from "./views";
+import { setBody } from "../testing/dom";
+
+describe("paneSide", () => {
+  it("is single for a page shown alone", () => {
+    expect(paneSide(0, 1, "ltr")).toBe("single");
+    expect(paneSide(0, 1, "rtl")).toBe("single");
+  });
+
+  it("puts the first page of a spread on the side the book is read from", () => {
+    expect([paneSide(0, 2, "ltr"), paneSide(1, 2, "ltr")]).toEqual(["left", "right"]);
+    expect([paneSide(0, 2, "rtl"), paneSide(1, 2, "rtl")]).toEqual(["right", "left"]);
+  });
+});
+
+const settings = parseStoredSettings(null);
+const chapter = { id: "c1", href: "text/ch1.xhtml", content: "<html><body><p>本文</p></body></html>" };
+
+let blobs: string[];
+let revoked: string[];
+beforeEach(() => {
+  blobs = [];
+  revoked = [];
+  // jsdom には blob URL が無い
+  URL.createObjectURL = vi.fn(() => {
+    const url = `blob:test/${blobs.length}`;
+    blobs.push(url);
+    return url;
+  });
+  URL.revokeObjectURL = vi.fn((url: string) => {
+    revoked.push(url);
+  });
+});
+
+afterEach(() => {
+  document.body.innerHTML = "";
+});
+
+describe("createChapterIframe", () => {
+  it("sandboxes the chapter so that the book's scripts cannot run or reach the app", () => {
+    const iframe = createChapterIframe(chapter, settings, "horizontal");
+    // このトークンだけ。allow-scripts を足すと、本の <script> が親の IPC に届く
+    expect(String(iframe.sandbox)).toBe("allow-same-origin");
+    expect(iframe.dataset.chapterHref).toBe("text/ch1.xhtml");
+    expect(iframe.src).toBe(blobs[0]);
+  });
+
+  it("keeps the keyboard focus out of the chapter, so Enter on a link inside cannot move the document", () => {
+    // Tab で中のリンクに移って Enter を押すと、iframe が自分で移動する (#id でその文書の位置が変わる)。
+    // リンクの行き先は親が決めるので (links.ts)、フォーカスは文書に入れない
+    expect(createChapterIframe(chapter, settings, "horizontal").tabIndex).toBe(-1);
+    expect(createChapterIframe(chapter, settings, "vertical").tabIndex).toBe(-1);
+  });
+
+  it("lets go of the chapter's document when the frame goes", () => {
+    const iframe = createChapterIframe(chapter, settings, "vertical");
+    document.body.append(iframe);
+    cleanupIframe(iframe);
+    expect(iframe.isConnected).toBe(false);
+    expect(revoked).toEqual([blobs[0]]);
+  });
+});
+
+describe("imageSourceAt", () => {
+  function frame(body: string, left = 0) {
+    const iframe = document.createElement("iframe");
+    document.body.append(iframe);
+    const doc = iframe.contentDocument!;
+    setBody(doc, body);
+    iframe.getBoundingClientRect = () => new DOMRect(left, 0, 400, 600);
+    return { iframe, doc };
+  }
+
+  it("opens a picture the reader put on the page, when it is big enough to be worth it", () => {
+    const { iframe, doc } = frame(`<img src="book-resource://localhost/t/a.png"><img src="data:image/png;base64,AA">`);
+    const [big, small] = [...doc.images];
+    big.getBoundingClientRect = () => new DOMRect(0, 0, 300, 400);
+    small.getBoundingClientRect = () => new DOMRect(0, 0, 20, 20);
+    let hit: Element = big;
+    const asked: number[][] = [];
+    doc.elementFromPoint = (x, y) => {
+      asked.push([x, y]);
+      return hit;
+    };
+    expect(imageSourceAt([iframe], 50, 60)).toBe("book-resource://localhost/t/a.png");
+    expect(asked).toEqual([[50, 60]]);
+    hit = small;
+    expect(imageSourceAt([iframe], 50, 60)).toBeNull();
+  });
+
+  it("does not open a picture the book points at elsewhere, or what is not a picture", () => {
+    const { iframe, doc } = frame(`<img src="https://tracker.example/a.png"><p>本文</p>`);
+    const [img] = [...doc.images];
+    img.getBoundingClientRect = () => new DOMRect(0, 0, 300, 400);
+    doc.elementFromPoint = () => img;
+    expect(imageSourceAt([iframe], 10, 10)).toBeNull();
+    doc.elementFromPoint = () => doc.querySelector("p");
+    expect(imageSourceAt([iframe], 10, 10)).toBeNull();
+    // どの枠の上でもない
+    expect(imageSourceAt([iframe], 900, 10)).toBeNull();
+  });
+
+  it("reads the picture of an svg image, in the pane under the point", () => {
+    const left = frame("<p>左</p>", 0);
+    const right = frame(`<svg><image href="blob:book/1" width="300" height="400"/></svg>`, 400);
+    const image = right.doc.querySelector("image")!;
+    image.getBoundingClientRect = () => new DOMRect(0, 0, 300, 400);
+    right.doc.elementFromPoint = () => image;
+    expect(imageSourceAt([left.iframe, right.iframe], 450, 10)).toBe("blob:book/1");
+  });
+});
+
+describe("buildReflowView", () => {
+  function layout(textPanes: 1 | 2): ReflowLayout {
+    const container = document.createElement("div");
+    document.body.append(container);
+    return {
+      container,
+      containerWidth: 1000,
+      containerHeight: 700,
+      spreadActive: textPanes === 2,
+      textPanes,
+      textPaneWidth: textPanes === 2 ? 480 : 700,
+      layoutKey: "layout",
+      viewKey: "view",
+    };
+  }
+
+  const context = (pageDirection: "ltr" | "rtl"): ViewContext => ({
+    settings,
+    writingMode: "vertical",
+    forceWritingMode: false,
+    pageDirection,
+    fixedView: "fit",
+    language: "ja",
+    spine: [],
+    chapterViewport: () => ({ width: 1000, height: 1400 }),
+    onViewReady: () => {},
+  });
+
+  it("puts a chapter in two panes for a spread, the first on the right for a book read right to left", () => {
+    const spread = layout(2);
+    const view = buildReflowView(chapter, 3, spread, context("rtl"));
+    expect(view).toMatchObject({ kind: "reflow", chapterIndex: 3, paneCount: 2, ready: false });
+    expect(view.iframes).toHaveLength(2);
+    expect(view.row.style.flexDirection).toBe("row-reverse");
+    expect(view.row.style.visibility).toBe("hidden");
+    expect(spread.container.contains(view.row)).toBe(true);
+    for (const iframe of view.iframes) expect(iframe.parentElement!.style.width).toBe("480px");
+
+    destroyView(view);
+    expect(view.discarded).toBe(true);
+    expect(view.row.isConnected).toBe(false);
+    expect(revoked.sort()).toEqual(blobs.slice(0, 2).sort());
+  });
+
+  it("puts a chapter of one picture alone across the whole width", () => {
+    const pictures = { ...chapter, content: `<html><body><img src="book-resource://localhost/t/a.png"/></body></html>` };
+    const spread = layout(2);
+    const view = buildReflowView(pictures, 0, spread, context("ltr"));
+    expect(view.iframes).toHaveLength(1);
+    expect(view.iframes[0].parentElement!.style.width).toBe("1000px");
+    expect(view.row.style.flexDirection).toBe("row");
+  });
+});
+
+describe("buildFixedView", () => {
+  const container = () => {
+    const el = document.createElement("div");
+    document.body.append(el);
+    return el;
+  };
+  const layout = (spreadActive: boolean): ReflowLayout => ({
+    container: container(),
+    containerWidth: 1000,
+    containerHeight: 700,
+    spreadActive,
+    textPanes: 1,
+    textPaneWidth: 700,
+    layoutKey: "layout",
+    viewKey: "view",
+  });
+  const page = { id: "p", href: "p.xhtml", content: "<html><body><p>x</p></body></html>" };
+  const context = (fixedView: "fit" | "width"): ViewContext => ({
+    settings,
+    writingMode: "horizontal",
+    forceWritingMode: false,
+    pageDirection: "rtl",
+    fixedView,
+    language: "ja",
+    spine: [],
+    chapterViewport: () => ({ width: 500, height: 1500 }),
+    onViewReady: () => {},
+  });
+  const paneOf = (view: ReturnType<typeof buildFixedView>) => view.row.querySelector<HTMLElement>("[data-fixed-pane]")!;
+
+  it("fits a page into the window, both ways, unless it is told to fit the width", () => {
+    const fit = buildFixedView(page, undefined, 0, layout(false), context("fit"));
+    // 窓の高さ 700 に収める: 500x1500 は 233x700
+    // 画面のピクセルに合わせて整数にし、余りも整数にするので、最大で数 px 小さくなる
+    const fitHeightPx = parseFloat(paneOf(fit).style.height);
+    expect(fitHeightPx).toBeLessThanOrEqual(700);
+    expect(fitHeightPx).toBeGreaterThanOrEqual(692);
+    expect(Number.isInteger(fitHeightPx)).toBe(true);
+    expect(Number.isInteger(parseFloat(paneOf(fit).style.width))).toBe(true);
+    expect(parseFloat(paneOf(fit).style.width)).toBeGreaterThanOrEqual(230);
+    destroyView(fit);
+
+    const width = buildFixedView(page, undefined, 0, layout(false), context("width"));
+    // 窓の幅 1000 に合わせる: 高さは 3000 で、窓からはみ出す
+    expect(paneOf(width).style.width).toBe("1000px");
+    expect(paneOf(width).style.height).toBe("3000px");
+    destroyView(width);
+  });
+
+  it("measures the block it laid out, whatever transform is on the row", () => {
+    const view = buildFixedView(page, undefined, 0, layout(false), context("fit"));
+    const pane = paneOf(view);
+    // jsdom は組まないので、offset の箱は決める
+    for (const [key, value] of Object.entries({ offsetLeft: 383, offsetTop: 0, offsetWidth: 233, offsetHeight: 700 })) {
+      Object.defineProperty(pane, key, { value, configurable: true });
+    }
+    expect(measureFixedBlock(view.row)).toEqual({ left: 383, top: 0, width: 233, height: 700 });
+    expect(measureFixedBlock(document.createElement("div"))).toBeNull();
+    destroyView(view);
+  });
+});

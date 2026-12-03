@@ -1,0 +1,130 @@
+/* スライダーを出す領域。下の見えない領域でホバーを捉える */
+.slider-trigger-area {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 60px;
+  z-index: 49;
+  /* デバッグ: コメントを外すと領域が見える */
+  /* background: rgba(255, 0, 0, 0.1); */
+}
+
+/* 位置スライダー */
+.position-slider-container {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  padding: 12px 24px 16px;
+  border-top: 1px solid var(--border-color);
+  background-color: var(--bg-secondary);
+  box-shadow: 0 -4px 16px var(--shadow-color);
+  opacity: 0;
+  transform: translateY(100%);
+  transition: opacity 0.3s ease, transform 0.3s ease;
+  pointer-events: none;
+  z-index: 50;
+}
+
+/* キーボードでスライダーに入ったら、ポインタが近づいていなくても出す (見えない部品にフォーカスが
+   移らないように)。マウスで触っただけのとき (:focus-visible にならない) は今までどおり */
+.position-slider-container.visible,
+.position-slider-container:has(:focus-visible) {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+
+.position-slider-wrapper {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 600px;
+  margin: 0 auto;
+}
+
+.position-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  min-width: 32px;
+  text-align: center;
+}
+
+.position-percent {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+  min-width: 48px;
+  text-align: right;
+}
+
+.position-slider {
+  flex: 1;
+  height: 6px;
+  appearance: none;
+  /* 軌道は背景に対して 3:1 以上 (つまみだけでなく、スライダーそのものが見えるように) */
+  background-color: var(--border-strong);
+  border-radius: 3px;
+  cursor: pointer;
+  transition: height 0.2s;
+}
+
+.position-slider:hover {
+  height: 8px;
+}
+
+.position-slider::-webkit-slider-thumb {
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  background-color: var(--accent-color);
+  border-radius: 50%;
+  cursor: pointer;
+  box-shadow: 0 2px 6px var(--shadow-color);
+  transition: transform 0.2s;
+}
+
+.position-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.2);
+}
+
+.position-slider::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  background-color: var(--accent-color);
+  border-radius: 50%;
+  border: none;
+  cursor: pointer;
+  box-shadow: 0 2px 6px var(--shadow-color);
+}
+
+/* マウスで触ったときの輪は出さず、キーボードで入ったとき (:focus-visible) だけスライダー全体に
+   輪を描く。つまみを薄めるだけでは、どこにフォーカスがあるか分からなかった */
+.position-slider:focus {
+  outline: none;
+  box-shadow: none;
+}
+
+.position-slider:focus-visible {
+  outline: var(--focus-width) solid var(--focus-color);
+  outline-offset: 4px;
+}
+
+/* 縦書き (日本語) を読むときの右から左のスライダー */
+/* 縦書きでは、スライダーは右から左へ動く (値は JS ですでに反転してある) */
+.position-slider-container.rtl .position-slider-wrapper {
+  /* 既定の向きのまま。値の反転は JS が行う */
+}
+
+.position-slider-container.rtl .position-percent {
+  /* 割合は右に置いたまま */
+}
+
+.setting-description {
+  margin: 0.5rem 0 0;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}

@@ -1,0 +1,61 @@
+version: 2
+updates:
+  # Tauri・画面・Rust はそれぞれの間合いで進む。いつもの更新をまとめて、パッケージごとに
+  # プルリクエストを開かないようにする。セキュリティの更新はクールダウンで遅らせない。
+  #
+  # メジャー更新 (npm と cargo) は、このプルリクエストに入れず、Dependabot にも任せない
+  # (ignore)。入れるとメジャー更新ごとにプルリクエストが 1 つずつ立ち、そのたびに CI が
+  # (Windows・macOS を含めて) まるごと動く。メジャー更新は移行の手引きを読んで 1 つずつ
+  # 手元で上げる: `npm run deps:update` が、範囲の外にある新しい版の一覧を最後に出す
+  # (CONTRIBUTING.md の「依存の更新」)。
+  # 脆弱性の警告 (Dependabot alerts) は、この設定に関係なく出る。セキュリティ更新のプルリクエストに
+  # ignore が効くかは、公式の文書に書かれていないので確かめていない。
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 2
+    ignore:
+      - dependency-name: '*'
+        update-types:
+          - version-update:semver-major
+    groups:
+      npm:
+        patterns:
+          - '*'
+        update-types:
+          - minor
+          - patch
+
+  - package-ecosystem: cargo
+    directory: /src-tauri
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 2
+    ignore:
+      - dependency-name: '*'
+        update-types:
+          - version-update:semver-major
+    groups:
+      cargo:
+        patterns:
+          - '*'
+        update-types:
+          - minor
+          - patch
+
+  # Actions はコミットの SHA で固定してあるので、これが最新に保つ。
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      github-actions:
+        patterns:
+          - '*'

@@ -1,0 +1,34 @@
+/* 言語の選択 */
+.setting-select {
+  width: 100%;
+  padding: 8px 32px 8px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-small);
+  /* WebKitGTK はネイティブの select を GTK のテーマの明るい背景で描くが、文字の色はこちらの
+     色のままなので、暗いテーマでは白地に明るい文字になる。部品を自分で描き、どのテーマでも
+     読めるようにする。 */
+  -webkit-appearance: none;
+  appearance: none;
+  background-color: var(--bg-primary);
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--text-secondary) 50%),
+    linear-gradient(135deg, var(--text-secondary) 50%, transparent 50%);
+  background-position:
+    calc(100% - 18px) 50%,
+    calc(100% - 13px) 50%;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+  color: var(--text-primary);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.setting-select:focus-visible {
+  outline: var(--focus-width) solid var(--focus-color);
+  outline-offset: 1px;
+}
+
+.setting-select option {
+  background-color: var(--bg-primary);
+  color: var(--text-primary);
+}

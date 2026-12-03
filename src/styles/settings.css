@@ -1,0 +1,149 @@
+/* 設定パネル */
+.settings-content {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px;
+}
+
+.setting-group {
+  margin-bottom: 24px;
+}
+
+.setting-label {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 12px;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.setting-value {
+  color: var(--text-secondary);
+}
+
+.setting-control {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.size-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-small);
+  background-color: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 600;
+  transition: background-color 0.2s;
+}
+
+.size-button:hover:not(:disabled) {
+  background-color: var(--bg-tertiary);
+}
+
+.size-glyph {
+  font-family: Georgia, 'Noto Serif CJK JP', serif;
+  line-height: 1;
+}
+
+.size-glyph.small {
+  font-size: 12px;
+}
+
+.size-glyph.large {
+  font-size: 18px;
+}
+
+.size-button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.size-slider {
+  flex: 1;
+  height: 4px;
+  appearance: none;
+  background-color: var(--border-strong);
+  border-radius: 2px;
+  cursor: pointer;
+}
+
+.size-slider::-webkit-slider-thumb {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  background-color: var(--accent-color);
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+/* 書体は 2 列のタイル (同梱した 3 つと、この端末のフォント)。その書体で描いた見本と名前。
+   この端末のフォントが無ければ、同梱した 3 つを 1 行に並べる */
+.font-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.font-options--bundled-only {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.font-option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius);
+  background-color: transparent;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.font-sample {
+  font-size: 22px;
+  line-height: 1.2;
+}
+
+.font-name {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.font-option.active .font-name {
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+.font-option:hover {
+  background-color: var(--bg-secondary);
+}
+
+.font-option.active {
+  border-color: var(--accent-color);
+  box-shadow: inset 0 0 0 1px var(--accent-color);
+  background-color: var(--bg-secondary);
+}
+
+/* この端末にインストールされているフォントの選択。用意したフォントの下に置く */
+.system-font-label {
+  margin-top: 16px;
+}
+
+.setting-select.active {
+  border-color: var(--accent-color);
+}

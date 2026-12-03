@@ -1,0 +1,68 @@
+/* テーマの切り替え */
+/* 2 つか 3 つから 1 つを選ぶ切り替え。パネルの幅いっぱいに広げる */
+.segmented {
+  display: flex;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.segmented .mode-button {
+  flex: 1;
+  gap: 6px;
+  padding: 8px 10px;
+}
+
+.segmented .mode-button + .mode-button {
+  border-left: 1px solid var(--border-color);
+}
+
+.theme-button,
+.mode-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 10px;
+  border: none;
+  background-color: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.theme-button:hover,
+.mode-button:hover {
+  background-color: var(--bg-tertiary);
+}
+
+.theme-button.active,
+.mode-button.active {
+  background-color: var(--accent-color);
+  color: var(--accent-text);
+}
+
+/* 切り替えの枠は overflow: hidden なので、外側の輪は切れる。輪はボタンの内側に描き、
+   選んでいるボタン (アクセントの塗り) の上では塗りと違う色にする */
+.segmented .mode-button:focus-visible {
+  outline-offset: calc(var(--focus-width) * -1);
+}
+
+.segmented .mode-button.active:focus-visible {
+  outline-color: var(--accent-text);
+}
+
+.mode-button {
+  font-size: 13px;
+  font-weight: 500;
+  min-width: 36px;
+}
+
+/* ページの大きさ (窓に収める・幅に合わせる・縦に続ける) の 3 つは、絵を文字の上に置く。
+   横に並べると、ボタン 1 つの幅が文字に足りず、日本語が途中で折り返す */
+.segmented.fixed-view-switcher .mode-button {
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 4px;
+  text-align: center;
+  line-height: 1.3;
+}

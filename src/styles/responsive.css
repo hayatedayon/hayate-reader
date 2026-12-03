@@ -1,0 +1,66 @@
+/* ---- 狭いウィンドウ ----
+   ツールバーの文字を隠してアイコンだけにし、それでも足りなければ本の題名を省く。
+   最小の幅 (400px) でも、すべてのボタンが画面に入るようにする */
+@media (max-width: 860px) {
+  .toolbar-label {
+    display: none;
+  }
+
+  .toolbar-button {
+    padding: 8px;
+  }
+}
+
+/* 題名の欄が狭くなる幅では、題名を読めるように残し、著者を省く (全文は title に出す) */
+@media (max-width: 640px) {
+  .book-author {
+    display: none;
+  }
+}
+
+@media (max-width: 560px) {
+  .toolbar {
+    padding: 6px 8px;
+    gap: 8px;
+  }
+
+  .toolbar-left,
+  .toolbar-right {
+    gap: 0;
+  }
+
+  .book-title {
+    font-size: 13px;
+  }
+
+  .reading-status {
+    padding: 0 12px;
+  }
+
+  .reading-status-pace {
+    display: none;
+  }
+}
+
+@media (max-width: 460px) {
+  /* 題名は下の帯の章の名前と、ウィンドウの題名でも分かる */
+  .toolbar-center {
+    display: none;
+  }
+
+  .toolbar {
+    justify-content: space-between;
+  }
+}
+
+/* 動きを減らす設定の端末では、移り変わりの動きを止める */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
+}

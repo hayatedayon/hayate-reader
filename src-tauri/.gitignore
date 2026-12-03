@@ -1,0 +1,3 @@
+# Cargo が作るもの。コンパイルしたファイルと実行ファイルが入る
+/target/
+/gen/schemas

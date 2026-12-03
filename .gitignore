@@ -1,0 +1,41 @@
+# ログ
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+node_modules
+dist
+dist-ssr
+*.local
+
+# エディタのフォルダとファイル
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# テストのカバレッジの報告
+coverage
+
+# scripts/agent/ が操作するアプリのデータ・ログ・スクリーンショット
+.agent-run/
+
+# scripts/tools/install.js が入れる検査と SBOM の道具
+.tools/
+
+# npm run sbom が作る SBOM (リリースの成果物に添えるもの)
+/sbom/
+*.tsuzuri/
+
+# Python のキャッシュ (scripts/landing/build.py を動かすとできる)
+__pycache__/
+*.py[cod]

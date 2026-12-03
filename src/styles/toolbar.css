@@ -1,0 +1,146 @@
+/* ツールバー */
+.toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 16px;
+  background-color: var(--bg-secondary);
+  border-bottom: 1px solid var(--border-color);
+  min-height: 52px;
+  gap: 16px;
+  transition: background-color 0.3s, border-color 0.3s;
+}
+
+/* 読んでいる間でポインタが止まっている: ボタンを隠し、帯をページの色に溶かす。帯の高さは
+   変えない (本文の場所が動かず、ページの区切りも変わらない)。キーボードでツールバーに
+   移ったときは出す */
+.toolbar.idle:not(:focus-within) {
+  background-color: var(--bg-primary);
+  border-bottom-color: transparent;
+}
+
+.toolbar.idle:not(:focus-within) .toolbar-left,
+.toolbar.idle:not(:focus-within) .toolbar-right {
+  opacity: 0;
+}
+
+/* 題名は控えめな文字の色にする (opacity で薄めると、題名・著者が AA の 4.5:1 を割る) */
+.toolbar.idle:not(:focus-within) .book-title {
+  color: var(--text-secondary);
+}
+
+/* 高コントラストの設定では、ボタンを隠さない (見づらい人が、ポインタを動かして探さなくて済むように) */
+@media (prefers-contrast: more) {
+  .toolbar.idle:not(:focus-within) {
+    background-color: var(--bg-secondary);
+    border-bottom-color: var(--border-color);
+  }
+
+  .toolbar.idle:not(:focus-within) .toolbar-left,
+  .toolbar.idle:not(:focus-within) .toolbar-right {
+    opacity: 1;
+  }
+
+  .toolbar.idle:not(:focus-within) .book-title {
+    color: var(--text-primary);
+  }
+}
+
+.toolbar-left,
+.toolbar-right {
+  transition: opacity 0.3s;
+}
+
+.book-title {
+  transition: color 0.3s;
+}
+
+.toolbar-left,
+.toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.toolbar-center {
+  flex: 1;
+  display: flex;
+  justify-content: center;
+  min-width: 0;
+}
+
+.toolbar-button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border: none;
+  border-radius: var(--radius);
+  white-space: nowrap;
+  background-color: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+  font-size: 14px;
+  transition: background-color 0.2s;
+}
+
+.toolbar-button:hover {
+  background-color: var(--bg-tertiary);
+}
+
+/* アイコンの横に文字の無いツールバーのボタン */
+.toolbar-button.icon-only {
+  padding: 8px;
+}
+
+.toolbar-button.active {
+  color: var(--accent-ink);
+}
+
+/* 「表示」のボタンの Aa。アイコンと同じ 20px の四角に収める */
+.display-button-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  font-family: Georgia, 'Noto Serif CJK JP', serif;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.display-button.active {
+  background-color: var(--bg-tertiary);
+}
+
+.book-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow: hidden;
+}
+
+/* 題名と著者の両方が読めるようにする。足りないときに縮むのは題名だけで、著者は縮めず、行の
+   半分までを上限にする (長い著者が題名を削り切らないように。上限を超えるときだけ著者も
+   省略する)。縮む係数だけを変えると、短い著者まで数ピクセル削られて省略された。
+   全文は .book-info の title に出す */
+.book-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.book-author {
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  max-width: 50%;
+  flex: 0 0 auto;
+}

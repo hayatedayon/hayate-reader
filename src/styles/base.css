@@ -1,0 +1,172 @@
+/* テーマのための CSS 変数 */
+:root {
+  /* ネイティブのフォーム部品 (選択メニュー・色の選択) はこれに従う。自作のテーマは、背景の
+     色からこれを style に直接指定する (useTheme.ts) */
+  color-scheme: light;
+  --bg-primary: #ffffff;
+  --bg-secondary: #f5f5f5;
+  --bg-tertiary: #e8e8e8;
+  --text-primary: #1a1a1a;
+  --text-secondary: #666666;
+  --border-color: #e0e0e0;
+  /* アクセントは Hayate Library と同じ色。明るいテーマでは白い文字が読める濃さ (4.5:1 以上) */
+  --accent-color: #2b6cd4;
+  --accent-hover: #245bb4;
+  /* アクセントの地に置く文字の色 */
+  --accent-text: #ffffff;
+  /* アクセントの色で書く文字 (ボタンの文字など)。面 (bg-primary〜bg-tertiary) の上で 4.5:1 以上。
+     塗り・枠・輪は --accent-color。値は theme/colors.ts の accentInk と同じ求め方 */
+  --accent-ink: #2863c3;
+  /* 入力欄・選択の枠。背景とパネルの地の上で 3:1 以上 (--border-color は区切り線の薄い色) */
+  --border-strong: #8c8c8c;
+  /* エラー・失敗・削除の文字。面の上で 4.5:1 以上 */
+  --danger-color: #bf3326;
+  --shadow-color: rgba(0, 0, 0, 0.1);
+  --overlay-color: rgba(0, 0, 0, 0.5);
+  /* 角の丸み。Hayate Library と揃える */
+  --radius: 8px;
+  --radius-small: 6px;
+  /* フォーカスの輪。高コントラストの設定では太く、文字の色にする (下の @media) */
+  --focus-width: 2px;
+  --focus-color: var(--accent-color);
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+  --bg-primary: #1a1a1a;
+  --bg-secondary: #2a2a2a;
+  --bg-tertiary: #3a3a3a;
+  --text-primary: #e0e0e0;
+  --text-secondary: #a3a3a3;
+  --border-color: #404040;
+  /* 暗いテーマのアクセントは明るく、その上の文字は暗くする */
+  --accent-color: #5aa9ff;
+  --accent-hover: #7cbaff;
+  --accent-text: #111111;
+  --accent-ink: #5aa9ff;
+  --border-strong: #757575;
+  --danger-color: #e88980;
+  --shadow-color: rgba(0, 0, 0, 0.3);
+  --overlay-color: rgba(0, 0, 0, 0.7);
+}
+
+[data-theme='sepia'] {
+  --bg-primary: #f4ecd8;
+  --bg-secondary: #ebe3cf;
+  --bg-tertiary: #ddd5c1;
+  --text-primary: #5b4636;
+  --text-secondary: #6f593d;
+  --border-color: #c9c0ac;
+  /* 面の上でアクセントの文字が 4.5:1 以上になる濃さ (本文のリンクもこの色) */
+  --accent-color: #765811;
+  --accent-hover: #684e0f;
+  --accent-text: #ffffff;
+  --accent-ink: #765811;
+  --border-strong: #8f7e6d;
+  --danger-color: #a92d22;
+  --shadow-color: rgba(91, 70, 54, 0.15);
+  --overlay-color: rgba(91, 70, 54, 0.5);
+}
+
+/* 高コントラストの設定 (prefers-contrast: more。WebKitGTK は GTK のテーマが HighContrast のとき)。
+   区切り線も部品の枠と同じ濃さにし、控えめな文字・アクセントの文字・エラーの文字を 7:1 に近づけ
+   (セピアの控えめな文字は、文字そのものの濃さが上限)、フォーカスの輪を太くして文字の色にする。
+   自作のテーマは style に直接指定した色が勝つので、同じ求め方を useTheme.ts が当てる
+   (theme/colors.ts の derivePalette の moreContrast)。用意したテーマは、記載の順 (:root →
+   dark → sepia) で後の規則が勝つように、同じ変数を全部書く */
+@media (prefers-contrast: more) {
+  :root {
+    --focus-width: 3px;
+    --focus-color: var(--text-primary);
+    --border-color: #6c6c6c;
+    --border-strong: #6c6c6c;
+    --text-secondary: #4c4c4c;
+    --accent-ink: #1d4990;
+    --danger-color: #8b251c;
+  }
+
+  [data-theme='dark'] {
+    --border-color: #919191;
+    --border-strong: #919191;
+    --text-secondary: #cccccc;
+    --accent-ink: #a3cfff;
+    --danger-color: #f3c0bb;
+  }
+
+  [data-theme='sepia'] {
+    --border-color: #736150;
+    --border-strong: #736150;
+    --text-secondary: #5b4636;
+    --accent-ink: #523d0c;
+    --danger-color: #7a2018;
+  }
+}
+
+/* リセットと基本 */
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+/* 操作できるすべての要素のフォーカスの枠線を消す */
+button:focus,
+input:focus,
+select:focus,
+textarea:focus,
+a:focus,
+[tabindex]:focus {
+  outline: none;
+  box-shadow: none;
+}
+
+/* アクセシビリティのための、控えめなフォーカスの表示 (見えるフォーカスリング) */
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+a:focus-visible,
+[tabindex]:focus-visible {
+  outline: var(--focus-width) solid var(--focus-color);
+  outline-offset: 2px;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+}
+
+body {
+  /* インストールされているフォントだけ。アプリはネットワークから取りに行かない。順番は
+     useTheme.ts のゴシック体の並びと同じにし、画面と本文が使える書体について
+     食い違わないようにする。 */
+  font-family: 'Noto Sans CJK JP', 'Noto Sans JP', 'Hiragino Kaku Gothic ProN',
+    'Yu Gothic', YuGothic, 'Meiryo', sans-serif;
+  background-color: var(--bg-primary);
+  color: var(--text-primary);
+  transition: background-color 0.3s, color 0.3s;
+}
+
+/* 画面には出さず、読み上げにだけ読ませる文字 (aria-live の領域など) */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* アプリの配置 */
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  width: 100%;
+}

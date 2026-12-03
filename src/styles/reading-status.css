@@ -1,0 +1,42 @@
+/* 本文の下の余白に重ねる、今の章と位置の 1 行 (ReadingStatus.tsx)。場所は取らない (本文の
+   領域を狭めず、ページの区切りも変えない)。高さは余白と同じにして、その真ん中に置く。
+   押しても何も起きない (後ろのページ送りの領域に届く) */
+.reading-status {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 16px;
+  pointer-events: none;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.reading-status-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  max-width: 760px;
+  min-width: 0;
+}
+
+.reading-status-chapter {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reading-status-position {
+  display: flex;
+  gap: 12px;
+  flex-shrink: 0;
+  white-space: nowrap;
+}

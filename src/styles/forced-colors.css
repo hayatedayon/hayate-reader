@@ -1,0 +1,168 @@
+/* 強制色 (forced-colors: active。Windows のハイコントラストなど)。ブラウザは作者の色
+   (color・background-color・border-color・outline-color・SVG の fill / stroke) を、利用者の
+   システムの色 (Canvas・CanvasText・ButtonText・Highlight …) に置き換え、box-shadow・
+   グラデーションを外す。そのまま任せてよいものは任せ、色の違いだけで示していたもの (選んでいる
+   状態、枠の無いボタン、影だけのパネルの縁、色そのものが中身の見本) を、システムの色で書き直す。
+   システムの色を書けば、強制色の中でもそのまま使われる。
+   この環境 (Linux の WebKitGTK) では強制色を有効にできず、実機の Windows では確かめていない。
+   scripts/agent/a11y.js の `forced on` で、この規則を外して当て、強制色のおおよその見え方を
+   再現して見た (ブラウザそのものの上書きではない)。 */
+@media (forced-colors: active) {
+  /* 枠も背景も無いボタンは、透明の枠を足す。強制色では透明の枠が ButtonText で描かれ、ボタンの
+     範囲が分かる。高さはツールバーの余白に収まる */
+  button,
+  button[class] {
+    border: 1px solid ButtonText;
+  }
+
+  /* 一覧の行と、枠で囲まれた切り替えの中のボタンは、枠を足さない (行や外側の枠で範囲が分かる。
+     強制色では透明な枠も描かれるので、border-width ごと 0 にする)。切り替えの間の線は
+     segmented.css の規則が残る */
+  button.toc-link,
+  button.bookmark-link,
+  button.recent-link,
+  button.search-hit,
+  .segmented .mode-button {
+    border-width: 0;
+  }
+
+  /* 選んでいる・押している状態は、色の違いだけにしない。選択の色 (Highlight) で塗る */
+  .mode-button.active,
+  .theme-button.active,
+  .toolbar-button.active,
+  .toolbar-button[aria-pressed="true"],
+  .display-button.active,
+  .sidebar-tab.active,
+  .toc-link.current,
+  .theme-option.active,
+  .font-option.active,
+  .preset-option.active,
+  .setting-select.active {
+    background-color: Highlight;
+    color: HighlightText;
+  }
+
+  .font-option.active .font-name,
+  .preset-option.active::before {
+    color: HighlightText;
+  }
+
+  .sidebar-tab.active .sidebar-tab-count {
+    background-color: HighlightText;
+    color: Highlight;
+  }
+
+  .sidebar-tab-count {
+    background-color: Highlight;
+    color: HighlightText;
+    border: 1px solid ButtonText;
+  }
+
+  /* 影だけで縁を示していたパネルには線を足す */
+  .sidebar {
+    border-right: 1px solid CanvasText;
+  }
+
+  .side-panel {
+    border-left: 1px solid CanvasText;
+  }
+
+  .selection-menu,
+  .footnote-popup,
+  .notice-banner,
+  .dialog,
+  .position-slider-container {
+    border: 1px solid CanvasText;
+  }
+
+  /* 覆い (暗くする半透明の幕) は、強制色で不透明に置き換えられると本文が消える。作者の半透明の
+     色をそのまま使う */
+  .sidebar-overlay,
+  .settings-overlay,
+  .dialog-overlay,
+  .image-viewer {
+    forced-color-adjust: none;
+  }
+
+  /* 色そのものが中身のもの (テーマの見本・マーカーの色・利用者のテーマの色の入力欄・進み具合の線) は、
+     システムの色に置き換えない。マーカーの一覧の左の線の色は、置き換えられてよい (文字が中身) */
+  .theme-swatch,
+  .theme-swatch-link,
+  .selection-color,
+  .theme-color-control input[type='color'],
+  .recent-bar-fill {
+    forced-color-adjust: none;
+  }
+
+  .selection-color {
+    border: 2px solid ButtonText;
+  }
+
+  .selection-color.active {
+    outline: 3px solid Highlight;
+    outline-offset: 2px;
+  }
+
+  .recent-bar {
+    border: 1px solid ButtonText;
+    background-color: Canvas;
+  }
+
+  /* スライダー。つまみと軌道を ButtonText で描く (作者の色は置き換えられる) */
+  .position-slider,
+  .size-slider {
+    border: 1px solid ButtonText;
+  }
+
+  .position-slider::-webkit-slider-thumb,
+  .size-slider::-webkit-slider-thumb {
+    background-color: ButtonText;
+    border: 1px solid Canvas;
+  }
+
+  /* 入れ替えの矢印は背景のグラデーションで描いている (強制色では外される)。部品の既定の描き方に戻す */
+  .setting-select {
+    -webkit-appearance: menulist;
+    appearance: menulist;
+    background-image: none;
+    padding-right: 12px;
+  }
+
+  /* 使えないものは GrayText */
+  button:disabled,
+  .recent-link:disabled {
+    color: GrayText;
+    border-color: GrayText;
+    opacity: 1;
+  }
+
+  /* キーボードで選んでいるリンク・注の番号の枠 (影の縁が外されるので、枠だけで示す) */
+  .link-focus-box {
+    border-color: Highlight;
+  }
+
+  /* フォーカスの輪は outline。色は強制色が置き換えるので、幅と間隔だけは保つ。選んでいる (塗った) ものの
+     上では、輪を塗りと違う色にする */
+  :focus-visible {
+    outline-color: Highlight;
+  }
+
+  .mode-button.active:focus-visible,
+  .toolbar-button.active:focus-visible,
+  .sidebar-tab.active:focus-visible,
+  .theme-option.active:focus-visible,
+  .font-option.active:focus-visible,
+  .preset-option.active:focus-visible {
+    outline-color: HighlightText;
+  }
+
+  /* 読み込みの回転・知らせの色の線などの飾りは、文字の色で */
+  .loading-spinner {
+    border-color: ButtonText;
+    border-top-color: Highlight;
+  }
+
+  a {
+    color: LinkText;
+  }
+}

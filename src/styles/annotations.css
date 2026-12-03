@@ -1,0 +1,22 @@
+/* しおりとマーカーのタブ: メモの書き出し */
+.sidebar-export {
+  display: flex;
+  justify-content: flex-end;
+  padding: 8px 12px 0;
+}
+
+/* 一覧のマーカー。横に色、その後に言葉 */
+.highlight-item .bookmark-link {
+  border-inline-start: 4px solid transparent;
+}
+
+.highlight-text {
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: 14px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}

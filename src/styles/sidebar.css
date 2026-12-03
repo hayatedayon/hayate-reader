@@ -1,0 +1,278 @@
+/* 目次 */
+.toc-nav {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 0;
+}
+
+.toc-list,
+.toc-sublist {
+  list-style: none;
+}
+
+.toc-link {
+  display: block;
+  width: 100%;
+  padding: 12px 16px;
+  border: none;
+  background-color: transparent;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1.5;
+  transition: background-color 0.2s;
+}
+
+.toc-link:hover {
+  background-color: var(--bg-secondary);
+}
+
+/* 読んでいる章。左の線と太字で示す */
+.toc-link.current {
+  box-shadow: inset 3px 0 0 var(--accent-color);
+  background-color: var(--bg-secondary);
+  font-weight: 600;
+}
+
+.toc-empty {
+  padding: 32px 16px;
+  text-align: center;
+  color: var(--text-secondary);
+  line-height: 1.6;
+}
+
+/* 目次・しおり・マーカー・検索のタブ。4 つがパネルの幅を分け合うので、1 行に収め、先に
+   余白を削る */
+/* タブは入りきらなければ折り返す。文言は言語で長さが違い、英語では 4 つ (と数の印) が 1 行に
+   入らず、閉じるボタンの下に潜っていた。閉じるボタンは折り返した上の段にそろえる。折り返すときは
+   下の `.stacked` で 2×2 に並べ直す */
+.sidebar-tabs {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  min-width: 0;
+  gap: 2px;
+}
+
+/* 1 行に入らないとき (Sidebar.tsx が測って付ける) は 2×2。2 段目に 1 つだけ残さない */
+.sidebar-tabs.stacked {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+
+.sidebar-tabs.stacked .sidebar-tab {
+  justify-content: center;
+}
+
+.sidebar-header {
+  align-items: flex-start;
+}
+
+.sidebar-tab {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 8px;
+  white-space: nowrap;
+  border: none;
+  border-radius: var(--radius-small);
+  background-color: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 600;
+  transition: background-color 0.2s, color 0.2s;
+}
+
+.sidebar-tab:hover {
+  background-color: var(--bg-tertiary);
+}
+
+.sidebar-tab.active {
+  color: var(--text-primary);
+  background-color: var(--bg-tertiary);
+}
+
+.sidebar-tab-count {
+  padding: 0 6px;
+  border-radius: 999px;
+  background-color: var(--accent-color);
+  color: var(--accent-text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* しおり */
+.bookmark-list {
+  list-style: none;
+}
+
+.bookmark-item {
+  display: flex;
+  align-items: stretch;
+}
+
+.bookmark-item:hover {
+  background-color: var(--bg-secondary);
+}
+
+.bookmark-link {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 12px 8px 12px 16px;
+  border: none;
+  background-color: transparent;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.bookmark-label {
+  /* The name can carry the section it is inside ("上　先生と私 › 五"), which
+     is worth a second line rather than an ellipsis */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+/* 印を付けたページにあった言葉 */
+.bookmark-excerpt {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.bookmark-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.bookmark-remove {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  border: none;
+  background-color: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: color 0.2s;
+}
+
+.bookmark-remove:hover {
+  color: var(--text-primary);
+}
+
+/* 編集と削除は、ポインタを乗せた行とフォーカスのある行でだけ出す (一覧をすっきりさせる)。
+   ポインタの無い端末では出したまま。メモのある印の編集ボタンは印の一部なので出したまま */
+@media (hover: hover) {
+  .bookmark-item .bookmark-remove {
+    opacity: 0;
+    transition: opacity 0.15s, color 0.2s;
+  }
+
+  .bookmark-item:hover .bookmark-remove,
+  .bookmark-item:focus-within .bookmark-remove,
+  .bookmark-item.has-note .bookmark-edit-note {
+    opacity: 1;
+  }
+}
+
+/* 高コントラストの設定では、編集と削除のボタンを行ごとに出したままにする (ポインタを乗せないと
+   見えないものを探さなくて済むように) */
+@media (prefers-contrast: more) {
+  .bookmark-item .bookmark-remove {
+    opacity: 1;
+  }
+}
+
+/* 本文の検索 */
+.search-form {
+  display: flex;
+  gap: 8px;
+  padding: 12px 16px;
+}
+
+.search-input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-small);
+  background-color: var(--bg-primary);
+  color: var(--text-primary);
+  font-size: 14px;
+}
+
+.search-button {
+  padding: 8px 14px;
+  border: none;
+  border-radius: var(--radius-small);
+  background-color: var(--accent-color);
+  color: var(--accent-text);
+  cursor: pointer;
+  font-size: 14px;
+}
+
+.search-summary {
+  padding: 0 16px 8px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.search-results {
+  list-style: none;
+}
+
+.search-hit {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 10px 16px;
+  border: none;
+  background-color: transparent;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.search-hit:hover {
+  background-color: var(--bg-secondary);
+}
+
+.search-hit-section {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.search-hit-text {
+  overflow-wrap: anywhere;
+}
+
+.search-hit-text mark {
+  padding: 0 1px;
+  border-radius: 2px;
+  background-color: var(--accent-color);
+  color: var(--accent-text);
+}

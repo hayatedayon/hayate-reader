@@ -1,0 +1,40 @@
+/* 位置スライダーの上に出す残りの目安 */
+.position-pace {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 16px;
+  max-width: 600px;
+  margin: 0 auto 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+/* 最後のページと、次の巻への案内 */
+.next-volume {
+  position: fixed;
+  left: 50%;
+  /* ツールバーの下。下からせり上がる位置スライダーと重ならないように */
+  top: 68px;
+  /* ページ送りの領域 (100) より上。章のエラーと同じ */
+  z-index: 110;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: min(640px, calc(100% - 32px));
+  padding: 10px 10px 10px 16px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background-color: var(--bg-secondary);
+  color: var(--text-primary);
+  box-shadow: 0 4px 16px var(--shadow-color);
+  font-size: 14px;
+}
+
+.next-volume .primary-button {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
