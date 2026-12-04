@@ -147,6 +147,10 @@ html[lang=ja] .band .wrap>h2[data-sub]::after{content:attr(data-sub);margin-left
 .band h2{margin-bottom:1.5rem}
 .band .intro,.band .sub,.band .note{font-size:1rem}
 .hero-band{padding:3rem 0 4.5rem;background:var(--bg)!important}
+.hero-band .eyebrow{--wordmark-name:#141a2e;color:var(--wordmark-name)}
+.hero-band .wordmark-accent{color:var(--wordmark-accent)}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]) .hero-band .eyebrow{--wordmark-name:#fff}}
+:root[data-theme=dark] .hero-band .eyebrow{--wordmark-name:#fff}
 .sc h1{font-size:clamp(2.2rem,5.6vw,4rem);margin:0 0 1rem;line-height:1.18;max-width:18em}
 .sc h1 span{display:inline-block}
 .points{list-style:none;margin:1.5rem 0 2rem;padding:0;display:flex;flex-wrap:wrap;gap:.5rem 2rem}
@@ -227,3 +231,4 @@ html[lang=ja] .band .wrap>h2[data-sub]::after{content:attr(data-sub);margin-left
 :root{--accent:#1f4fd6;--btn-bg:#1f4fd6;--btn-ink:#ffffff}
 @media (prefers-color-scheme:dark){:root:not([data-theme=light]){--accent:#5f93ff;--btn-bg:#5f93ff;--btn-ink:#0b1020}}
 :root[data-theme=dark]{--accent:#5f93ff;--btn-bg:#5f93ff;--btn-ink:#0b1020}
+.hero-band{--wordmark-accent:#3b7bff}
