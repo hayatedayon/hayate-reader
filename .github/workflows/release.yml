@@ -168,22 +168,6 @@ jobs:
             '{bundle: {linux: {appimage: {files: {"/usr/share/doc/hayate-reader/BUNDLED_LIBRARIES.txt": $list}}}}}')
           npx tauri bundle --target ${{ matrix.target }} --bundles appimage --config "$config"
 
-      # バンドラーは出力のファイルに productName ("Hayate Reader") の名前を付け、GitHub は
-      # リリースの添付ファイルの空白をピリオドに書き換える。パッケージの中はすでにクレートの
-      # 名前を使っているので、そろえるのは外側のファイル名だけ。productName 自体は、
-      # OS のアプリの一覧 (スタートメニューやランチャー) に出す名前として残す。
-      - name: Normalize bundle file names
-        shell: bash
-        run: |
-          set -euo pipefail
-          bundle="src-tauri/target/${{ matrix.target }}/release/bundle"
-          find "$bundle" -maxdepth 2 -type f -name 'Hayate Reader*' -print0 |
-            while IFS= read -r -d '' path; do
-              dir=$(dirname "$path")
-              base=$(basename "$path")
-              mv -v "$path" "$dir/hayate-reader${base#Hayate Reader}"
-            done
-
       # Portable 版: インストールせずにアプリを動かすための、実行ファイルだけのもの。
       # リリースの添付ファイルがどれも同じ場所から来るよう、インストーラの隣に書く。
       # まだシステムに求めるのは webview だけ (Linux は WebKitGTK、Windows は 10 と 11 に
@@ -243,44 +227,49 @@ jobs:
           node scripts/tools/install.js cargo-cyclonedx cyclonedx
           node scripts/sbom/build.js --platform "$PLATFORM" --out "src-tauri/target/$TARGET/release/bundle/sbom"
 
-      - name: Verify release assets
+      - name: Normalize and verify release assets
         id: assets
         shell: bash
         env:
+          PLATFORM: ${{ matrix.name }}
           BUNDLE: src-tauri/target/${{ matrix.target }}/release/bundle
         run: |
           set -euo pipefail
-          case "$RUNNER_OS" in
-            Linux)
-              required=(
-                "$BUNDLE/deb/*.deb"
-                "$BUNDLE/rpm/*.rpm"
-                "$BUNDLE/appimage/*.AppImage"
-                "$BUNDLE/portable/*-portable.tar.gz"
-                "$BUNDLE/licenses/BUNDLED_LIBRARIES.txt"
-                "$BUNDLE/licenses/*-appimage-sources.tar"
-              )
-              ;;
-            Windows)
-              required=(
-                "$BUNDLE/msi/*.msi"
-                "$BUNDLE/nsis/*.exe"
-                "$BUNDLE/portable/*-portable.zip"
-              )
-              ;;
-            macOS) required=("$BUNDLE/dmg/*.dmg") ;;
-            *) echo "::error::Unsupported runner OS: $RUNNER_OS"; exit 1 ;;
-          esac
-          required+=("$BUNDLE/sbom/*.cdx.json")
-
+          version=$(jq -r .version package.json)
+          stem="hayate-reader-${version}-$PLATFORM"
           files=()
-          for pattern in "${required[@]}"; do
+          add() {
+            local pattern="$1" name="$2" file target
             if ! file=$(compgen -G "$pattern") || [[ "$file" == *$'\n'* || ! -f "$file" || ! -s "$file" ]]; then
               echo "::error::Expected exactly one non-empty release file matching $pattern"
-              exit 1
+              return 1
             fi
-            files+=("$file")
-          done
+            target="${file%/*}/$name"
+            if [[ "$file" != "$target" ]]; then
+              mv -v -- "$file" "$target"
+            fi
+            files+=("$target")
+          }
+          case "$RUNNER_OS" in
+            Linux)
+              add "$BUNDLE/deb/*.deb" "$stem.deb"
+              add "$BUNDLE/rpm/*.rpm" "$stem.rpm"
+              add "$BUNDLE/appimage/*.AppImage" "$stem.AppImage"
+              add "$BUNDLE/portable/*-portable.tar.gz" "$stem-portable.tar.gz"
+              add "$BUNDLE/licenses/BUNDLED_LIBRARIES.txt" "BUNDLED_LIBRARIES.txt"
+              add "$BUNDLE/licenses/*-appimage-sources.tar" "$stem-appimage-sources.tar"
+              ;;
+            Windows)
+              add "$BUNDLE/msi/*.msi" "$stem-setup.msi"
+              add "$BUNDLE/nsis/*.exe" "$stem-setup.exe"
+              add "$BUNDLE/portable/*-portable.zip" "$stem-portable.zip"
+              ;;
+            macOS)
+              add "$BUNDLE/dmg/*.dmg" "$stem.dmg"
+              ;;
+            *) echo "::error::Unsupported runner OS: $RUNNER_OS"; exit 1 ;;
+          esac
+          add "$BUNDLE/sbom/$stem.cdx.json" "$stem.cdx.json"
           {
             echo 'paths<<EOF'
             printf '%s\n' "${files[@]}"
