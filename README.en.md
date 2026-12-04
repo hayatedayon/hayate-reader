@@ -150,6 +150,8 @@ Select text with the mouse to highlight it in one of four colors or copy it. Add
 
 Comic archives (`.cbz`, pictures in a ZIP) open as well. Pages turn right to left, and a wide window shows them as two-page spreads. A `ComicInfo.xml`, when there is one, gives the title, the author and the binding.
 
+When a ZIP or CBZ opens as a comic, press <kbd>d</kbd> or choose **Page turn direction** in **Aa** (display) to switch between right-to-left and left-to-right page turns. Reader remembers the direction for each book.
+
 ### 🔒 Private by design
 
 The app makes no network connections. It neither checks for updates nor sends usage statistics, and it leaves JavaScript in books disabled.

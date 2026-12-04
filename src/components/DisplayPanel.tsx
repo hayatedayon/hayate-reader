@@ -29,7 +29,7 @@ import {
 } from "../hooks/useTheme";
 import { useSystemFonts } from "../hooks/useSystemFonts";
 import { usePanelFocus } from "../hooks/usePanelFocus";
-import type { FixedView, WritingMode } from "../reader/types";
+import type { FixedView, PageDirection, WritingMode } from "../reader/types";
 import { useI18n } from "../i18n/useI18n";
 import { RadioGroup } from "./RadioGroup";
 import { DisplayPresets } from "./DisplayPresets";
@@ -55,6 +55,7 @@ interface DisplayPanelProps {
   canChangeWritingMode: boolean;
   writingMode: WritingMode;
   onWritingModeChange: (mode: WritingMode) => void;
+  imagePageDirection?: { value: PageDirection; onChange: (direction: PageDirection) => void };
   onSpreadModeChange: (mode: SpreadMode) => void;
   /** ずらせる固定レイアウトの見開きなら、ずらしているか。 */
   fixedSpreadShifted: boolean | null;
@@ -92,6 +93,7 @@ export function DisplayPanel({
   canChangeWritingMode,
   writingMode,
   onWritingModeChange,
+  imagePageDirection,
   onSpreadModeChange,
   fixedSpreadShifted,
   onFixedSpreadShiftToggle,
@@ -170,7 +172,25 @@ export function DisplayPanel({
         </div>
 
         <div className="settings-content">
-          {/* コミックなど固定レイアウトの本では、いちばん手を伸ばす設定なので先頭に置く */}
+          {/* コミックなどの画像を読むときによく使う設定を先に置く */}
+          {imagePageDirection && (
+            <div className="setting-group">
+              <span className="setting-label">{m.display.pageDirection}</span>
+              <div className="segmented page-direction-switcher" role="group" aria-label={m.display.pageDirection} aria-keyshortcuts="D">
+                {(["rtl", "ltr"] as const).map((direction) => (
+                  <button
+                    key={direction}
+                    type="button"
+                    className={`mode-button ${imagePageDirection.value === direction ? "active" : ""}`}
+                    aria-pressed={imagePageDirection.value === direction}
+                    onClick={() => imagePageDirection.onChange(direction)}
+                  >
+                    {m.display[direction]}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           {fixedView !== null && (
             <div className="setting-group">
               <span className="setting-label">

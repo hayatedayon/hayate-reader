@@ -79,6 +79,7 @@ export function KeyboardHelp({ onClose }: KeyboardHelpProps) {
       m.help.other,
       [
         [[["v"]], m.help.writingMode],
+        [[["d"]], m.help.pageDirection],
         [[["s"]], m.help.fixedSpreadShift],
         [[["w"]], m.help.fixedView],
         [[["?"]], m.help.help],

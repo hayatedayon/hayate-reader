@@ -233,11 +233,17 @@ struct BookEntry {
     /// 窓に収める (既定) なら無い。読むときは値を見る (知らない値は、無いものとして扱う)
     #[serde(skip_serializing_if = "Option::is_none")]
     fixed_view: Option<String>,
+    /// 画像の ZIP・CBZ を本自身の指定と逆の方向にめくる。
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    reverse_page_direction: bool,
 }
 
 impl BookEntry {
     fn is_empty(&self) -> bool {
-        self.writing_mode.is_none() && !self.spread_shift && self.fixed_view.is_none()
+        self.writing_mode.is_none()
+            && !self.spread_shift
+            && self.fixed_view.is_none()
+            && !self.reverse_page_direction
     }
 }
 
@@ -265,6 +271,7 @@ pub struct BookSettingsView {
     pub writing_mode: Option<String>,
     pub spread_shift: bool,
     pub fixed_view: Option<String>,
+    pub reverse_page_direction: bool,
 }
 
 const WRITING_MODES: [&str; 2] = ["vertical", "horizontal"];
@@ -319,6 +326,7 @@ impl BookSettings {
                         .fixed_view
                         .clone()
                         .filter(|view| FIXED_VIEWS.contains(&view.as_str())),
+                    reverse_page_direction: entry.reverse_page_direction,
                 })
                 .unwrap_or_default()
         })
@@ -339,6 +347,10 @@ impl BookSettings {
     /// コミックなどの見開きをずらしたかを覚える。
     pub fn set_spread_shift(&self, book: &str, shifted: bool) -> CommandResult<()> {
         self.update(book, |entry| entry.spread_shift = shifted)
+    }
+
+    pub fn set_reverse_page_direction(&self, book: &str, reversed: bool) -> CommandResult<()> {
+        self.update(book, |entry| entry.reverse_page_direction = reversed)
     }
 
     /// コミックなどの固定レイアウトの表示を覚える。`None` なら窓に収める (忘れる)。
@@ -592,7 +604,7 @@ mod tests {
             BookSettingsView {
                 writing_mode: Some("horizontal".into()),
                 spread_shift: true,
-                fixed_view: None
+                ..Default::default()
             }
         );
         assert_eq!(
@@ -651,6 +663,22 @@ mod tests {
     }
 
     #[test]
+    fn a_reversed_page_direction_is_remembered_only_for_that_book() {
+        let dir = tempfile::tempdir().unwrap();
+        let books = BookSettings::new(Some(dir.path()));
+        books.set_reverse_page_direction("v1:a", true).unwrap();
+        let read = BookSettings::new(Some(dir.path()));
+        assert!(read.get("v1:a").reverse_page_direction);
+        assert!(!read.get("v1:b").reverse_page_direction);
+
+        read.set_reverse_page_direction("v1:a", false).unwrap();
+        assert_eq!(read.get("v1:a"), BookSettingsView::default());
+        assert!(!fs::read_to_string(dir.path().join(BOOK_SETTINGS_FILE))
+            .unwrap()
+            .contains("v1:a"));
+    }
+
+    #[test]
     fn book_settings_do_not_drop_old_books_however_many_there_are() {
         let dir = tempfile::tempdir().unwrap();
         let books = BookSettings::new(Some(dir.path()));
@@ -666,7 +694,7 @@ mod tests {
                     BookEntry {
                         writing_mode: Some("horizontal".into()),
                         spread_shift: n % 2 == 0,
-                        fixed_view: None,
+                        ..Default::default()
                     },
                 );
             }
@@ -783,7 +811,7 @@ mod tests {
             BookSettingsView {
                 writing_mode: None,
                 spread_shift: true,
-                fixed_view: None
+                ..Default::default()
             }
         );
         assert!(books.set_writing_mode("v1:a", Some("diagonal")).is_err());

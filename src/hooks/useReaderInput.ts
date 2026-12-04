@@ -45,6 +45,8 @@ export interface ReaderNavigation {
   openHelp: () => void;
   /** 本文を縦書きと横書きの間で切り替える (v) */
   toggleWritingMode: () => void;
+  /** 画像の ZIP・CBZ のページ送りの方向を切り替える (d) */
+  togglePageDirection: () => void;
   toggleFixedSpreadShift: () => void;
   /** コミック・固定レイアウトの表示を、窓に収める・幅に合わせる・縦に続けるで順に替える (w) */
   toggleFixedView: () => void;
@@ -153,6 +155,7 @@ export type KeyAction =
   | "bookmark"
   | "note"
   | "writingMode"
+  | "pageDirection"
   | "fixedSpreadShift"
   | "fixedView"
   | "back"
@@ -199,6 +202,8 @@ export function keyAction(key: string, shiftKey: boolean, pageDirection: PageDir
       return "note";
     case "v":
       return "writingMode";
+    case "d":
+      return "pageDirection";
     case "s":
       return "fixedSpreadShift";
     case "w":
@@ -240,7 +245,7 @@ export function useKeyboardNavigation(
       const { enabled, pageDirection, totalPages, nav } = latest.current;
       if (!enabled) return;
       const { goToNext, goToPrev, goToPage, toggleBookmark, goBack, openSearch, openNote, openHelp,
-        toggleWritingMode, toggleFixedSpreadShift, toggleFixedView, zoom, panStep } = nav;
+        toggleWritingMode, togglePageDirection, toggleFixedSpreadShift, toggleFixedView, zoom, panStep } = nav;
       // 設定パネルのスライダーとメニューは自分のキーを持つ。位置スライダーは
       // ドラッグした後もフォーカスを持つので、通しておき、下で自分の矢印キーの刻みを止めて
       // ページの移動に使う。
@@ -303,6 +308,9 @@ export function useKeyboardNavigation(
           break;
         case "writingMode":
           toggleWritingMode();
+          break;
+        case "pageDirection":
+          if (!e.repeat) togglePageDirection();
           break;
         case "fixedSpreadShift":
           if (!e.repeat) toggleFixedSpreadShift();

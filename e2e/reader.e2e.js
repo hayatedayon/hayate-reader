@@ -2799,6 +2799,45 @@ describe("comic in a zip", () => {
     expect(await page.evaluate(`document.querySelector('.error-message')`)).toBeNull();
   });
 
+  test("reverses an image ZIP's page turns, keeps the page and remembers the direction per book", async () => {
+    const rtl = ".display-panel.open .page-direction-switcher button:first-child";
+    const ltr = ".display-panel.open .page-direction-switcher button:last-child";
+    const spreadTitles = `[...document.querySelectorAll('.epub-content iframe')]
+      .filter((f) => getComputedStyle(f).visibility !== 'hidden')
+      .sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left)
+      .map((f) => f.contentDocument.title)`;
+    await open("comicZip");
+    await choosePages(SINGLE_BUTTON);
+    await press(page, "Home", { selector: "body" });
+    await waitFor(page, `${titles}.join() === '1'`);
+    const before = await currentPage();
+    await openDisplay();
+    expect(await page.evaluate(`document.querySelector('${rtl}').getAttribute('aria-pressed')`)).toBe("true");
+    await closePanels();
+    await press(page, "d", { selector: "body" });
+    await waitFor(page, `${titles}.join() === '${before}'`);
+    expect(await turn("ArrowRight")).toBe(before + 1);
+    await savedBookSettings((books) => Object.values(books).some((book) => book.reversePageDirection));
+    await savedPosition("comicZip", (entry) => entry.chapterIndex === before);
+
+    await open("comicZipNotes");
+    await openDisplay();
+    expect(await page.evaluate(`document.querySelector('${rtl}').getAttribute('aria-pressed')`)).toBe("true");
+    await closePanels();
+    await open("comicZip");
+    await choosePages(SPREAD_BUTTON);
+    await press(page, "Home", { selector: "body" });
+    await waitFor(page, `${spreadTitles}.join() === '1'`);
+    await press(page, "ArrowRight", { selector: "body" });
+    const leftToRight = await waitFor(page, `${spreadTitles}.length === 2 && ${spreadTitles}`);
+    await openDisplay();
+    expect(await page.evaluate(`document.querySelector('${ltr}').getAttribute('aria-pressed')`)).toBe("true");
+    await click(page, rtl);
+    await closePanels();
+    await waitFor(page, `JSON.stringify(${spreadTitles}) === ${js(js(leftToRight.toReversed()))}`);
+    await savedBookSettings((books) => Object.values(books).every((book) => !book.reversePageDirection));
+  });
+
   test("a zip with several texts and too few pictures says why, and the next book opens", async () => {
     const few = path.join(RUN_DIR, "few-pictures.zip");
     writeFileSync(

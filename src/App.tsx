@@ -134,6 +134,8 @@ function App() {
     pageDirection,
     layout,
     setWritingMode,
+    canChangePageDirection,
+    setPageDirection,
     canShiftFixedSpread,
     fixedSpreadActive,
     fixedSpreadShifted,
@@ -384,6 +386,9 @@ function App() {
   const toggleWritingMode = useCallback(() => {
     if (canChangeWritingMode) setWritingMode(writingMode === "vertical" ? "horizontal" : "vertical");
   }, [canChangeWritingMode, setWritingMode, writingMode]);
+  const togglePageDirection = useCallback(() => {
+    setPageDirection(pageDirection === "rtl" ? "ltr" : "rtl");
+  }, [pageDirection, setPageDirection]);
 
   const anyPanelOpen = isTocOpen || isSettingsOpen || isDisplayOpen;
   // キーボードでページのリンクと注の番号を選ぶ (f。開くのはクリックと同じ処理)
@@ -419,6 +424,7 @@ function App() {
     openNote,
     openHelp,
     toggleWritingMode,
+    togglePageDirection,
     toggleFixedSpreadShift,
     toggleFixedView,
     zoom: pageZoom.zoom,
@@ -535,6 +541,7 @@ function App() {
         canChangeWritingMode={hasBook && canChangeWritingMode}
         writingMode={writingMode}
         onWritingModeChange={setWritingMode}
+        imagePageDirection={hasBook && canChangePageDirection ? { value: pageDirection, onChange: setPageDirection } : undefined}
         onSpreadModeChange={setSpreadMode}
         fixedSpreadShifted={settings.spreadMode === "auto" && fixedSpreadActive && canShiftFixedSpread
           ? fixedSpreadShifted : null}

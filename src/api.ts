@@ -222,6 +222,7 @@ export interface BookSettings {
   spreadShift: boolean;
   /** 固定レイアウトの表示。窓に収める (既定) なら null */
   fixedView: "width" | "scroll" | null;
+  reversePageDirection: boolean;
 }
 
 export function getBookSettings(book: string): Promise<BookSettings> {
@@ -240,6 +241,10 @@ export function setBookFixedView(book: string, view: "width" | "scroll" | null):
 
 export function setBookSpreadShift(book: string, shifted: boolean): Promise<void> {
   return invoke<void>("set_book_spread_shift", { book, shifted });
+}
+
+export function setBookReversePageDirection(book: string, reversed: boolean): Promise<void> {
+  return invoke<void>("set_book_reverse_page_direction", { book, reversed });
 }
 
 export function listSystemFonts(): Promise<string[]> {

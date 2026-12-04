@@ -73,6 +73,7 @@ function callEveryFunction() {
   void api.setBookWritingMode("v1:a", null);
   void api.setBookSpreadShift("v1:a", true);
   void api.setBookFixedView("v1:a", "width");
+  void api.setBookReversePageDirection("v1:a", true);
   void api.listSystemFonts();
   void api.getLicenses();
   void api.armCloseGuard(true);

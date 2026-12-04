@@ -144,6 +144,7 @@ export function useBookSession(ctxRef: React.RefObject<BookSessionContext>) {
         const { layout, spread, viewport_width: viewportWidth, viewport_height: viewportHeight } = bookInfo.metadata;
         const shiftAvailable = canShiftFixedSpread(bookInfo.spine, layout);
         const viewChoosable = canChooseFixedView(bookInfo.spine, layout);
+        const canChangePageDirection = layout === "PrePaginated" && /\.(?:cbz|zip)$/i.test(path);
         // 本が書いていなければ空のまま。画面が、表示している言語で「無題」にあたる言葉を
         // 出す
         const { title, author } = bookInfo.metadata;
@@ -172,6 +173,7 @@ export function useBookSession(ctxRef: React.RefObject<BookSessionContext>) {
         const bookSettings = await bookSettingsRead;
         if (superseded()) return abandon();
         const { writingMode, pageDirection } = chooseWritingMode(own, bookSettings.writingMode);
+        const reverseDirection = canChangePageDirection && bookSettings.reversePageDirection;
         ctx.reading.openBook(opened, records.state);
         ctx.readingLog.openBook(opened, records.readingLog);
         const marks = ctx.annotations.open(opened, records.annotations);
@@ -189,7 +191,7 @@ export function useBookSession(ctxRef: React.RefObject<BookSessionContext>) {
           author,
           authors,
           writingMode,
-          pageDirection,
+          pageDirection: reverseDirection ? (own.pageDirection === "rtl" ? "ltr" : "rtl") : pageDirection,
           ownWritingMode: own.writingMode,
           ownPageDirection: own.pageDirection,
           bookPath: path,
@@ -197,6 +199,7 @@ export function useBookSession(ctxRef: React.RefObject<BookSessionContext>) {
           fixedSpreadShifted: shiftAvailable && bookSettings.spreadShift,
           canChooseFixedView: viewChoosable,
           fixedView: viewChoosable ? (bookSettings.fixedView ?? "fit") : "fit",
+          canChangePageDirection,
           layout,
           spread,
           viewportWidth,

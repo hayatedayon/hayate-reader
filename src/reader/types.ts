@@ -58,6 +58,7 @@ export interface BookState {
   /** 表示を選べる本 (すべての項目が固定レイアウト) か、選んだ表示 */
   canChooseFixedView: boolean;
   fixedView: FixedView;
+  canChangePageDirection: boolean;
   // EPUB 3.3 の rendition のプロパティ
   layout: RenditionLayout;
   spread: RenditionSpread;
@@ -172,6 +173,7 @@ export const initialBookState: BookState = {
   fixedSpreadShifted: false,
   canChooseFixedView: false,
   fixedView: "fit",
+  canChangePageDirection: false,
   layout: "Reflowable",
   spread: "Auto",
   viewportWidth: null,

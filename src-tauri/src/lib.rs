@@ -671,6 +671,15 @@ fn set_book_fixed_view(
     store.set_fixed_view(&book, view.as_deref())
 }
 
+#[tauri::command(async)]
+fn set_book_reverse_page_direction(
+    book: String,
+    reversed: bool,
+    store: State<settings::BookSettings>,
+) -> CommandResult<()> {
+    store.set_reverse_page_direction(&book, reversed)
+}
+
 /// この端末にインストールされているフォントファミリー。設定パネルのフォントの選択のため。
 /// 作業用のスレッド (`async`) で読む。最初の呼び出しはシステムのすべての
 /// フォントファイルをたどる。
@@ -957,6 +966,7 @@ pub fn run() {
             save_settings,
             get_book_settings,
             set_book_fixed_view,
+            set_book_reverse_page_direction,
             set_book_writing_mode,
             set_book_spread_shift,
             get_licenses,
