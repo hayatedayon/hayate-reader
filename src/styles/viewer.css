@@ -1,0 +1,202 @@
+/* 表示の入れ物 */
+.viewer-container {
+  flex: 1;
+  position: relative;
+  overflow: hidden;
+  background-color: var(--bg-primary);
+  cursor: default;
+}
+
+/* クリックの領域の外 (スライダーの帯) では、クリックしても何も起きない */
+.viewer-container.horizontal,
+.viewer-container.vertical {
+  cursor: default;
+}
+
+.epub-content {
+  width: 100%;
+  height: 100%;
+}
+
+/* 隠した状態: 隠している間に renderChapter が動くことはないはずだが、動いたときは style の
+   display:flex が正しくこれに勝つ (!important は付けない)。 */
+.epub-content-hidden {
+  display: none;
+}
+
+/* 見えている状態: ここでは display を指定しない。renderChapter が style (flex) で決める */
+
+/* ページ送りのクリックの領域。ページ送りのための透明な覆い */
+.nav-zone {
+  position: absolute;
+  z-index: 100;
+  /* 横のスワイプでページをめくる (Viewer.tsx) ので、ブラウザがタッチを自分の
+     スクロールとして受け取らないようにする */
+  touch-action: none;
+  /* デバッグ: コメントを外すと領域が見える */
+  /* background: rgba(255, 0, 0, 0.2); */
+}
+
+/* ホバーの効果は付けない。読んでいる間は気が散る */
+
+/* 下の 60px は位置スライダーのために空けておく */
+.nav-zone-left {
+  left: 0;
+  top: 0;
+  width: 50%;
+  height: calc(100% - 60px);
+}
+
+.nav-zone-right {
+  right: 0;
+  top: 0;
+  width: 50%;
+  height: calc(100% - 60px);
+}
+
+/* カーソルの矢印は、前か次かではなく、領域のある側に合わせる。右綴じの本では左の領域が先へ
+   進むが、矢印は左を指したままにする */
+.nav-zone-left {
+  cursor: w-resize;
+}
+
+.nav-zone-right {
+  cursor: e-resize;
+}
+
+/* 画像の上では、クリックすると代わりに画像を拡大する (Viewer を参照) */
+.nav-zone.over-image {
+  cursor: zoom-in;
+}
+
+/* 注の番号の上では、クリックすると代わりに注を出す。リンクの上ではリンクをたどる */
+.nav-zone.over-note,
+.nav-zone.over-link {
+  cursor: pointer;
+}
+
+/* ページ送りのボタン */
+.nav-button {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 48px;
+  height: 80px;
+  border: none;
+  background-color: var(--bg-secondary);
+  color: var(--text-primary);
+  cursor: pointer;
+  opacity: 0.7;
+  transition: opacity 0.2s, background-color 0.2s;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+}
+
+.nav-button:hover {
+  opacity: 1;
+  background-color: var(--bg-tertiary);
+}
+
+/* .nav-button に限る。.nav-zone の覆いも .nav-prev・.nav-next を持ち、自分の左右の配置を
+   保たなければならない */
+.nav-button.nav-prev {
+  left: 16px;
+}
+
+.nav-button.nav-next {
+  right: 16px;
+}
+
+.nav-button.vertical {
+  top: auto;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 80px;
+  height: 48px;
+}
+
+.nav-button.vertical.nav-prev {
+  top: 16px;
+}
+
+.nav-button.vertical.nav-next {
+  bottom: 16px;
+  top: auto;
+}
+
+/* 拡大・幅に合わせた固定ページは、ドラッグで動かせる */
+.viewer-container.pannable .nav-zone {
+  cursor: grab;
+}
+
+/* 拡大したページの倍率と、拡大・縮小・戻すボタン (位置スライダーの帯の上) */
+.page-zoom-controls {
+  position: absolute;
+  right: 16px;
+  bottom: 72px;
+  z-index: 150;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius);
+  background-color: var(--bg-secondary);
+  color: var(--text-primary);
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.25);
+}
+
+.page-zoom-controls button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 34px;
+  height: 34px;
+  padding: 0 6px;
+  border: none;
+  border-radius: var(--radius-small);
+  background-color: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.page-zoom-controls button:hover {
+  background-color: var(--bg-hover, rgba(128, 128, 128, 0.2));
+}
+
+.page-zoom-percent {
+  min-width: 52px;
+}
+
+/* 縦スクロールの表示 (reader/scrollView.ts): スクロールする枠の中に、本全体の高さのトラックを
+   敷き、窓の近くのページだけを置く。ページ送りの覆いが上にあるので、スクロールバーは出さない
+   (ホイール・キー・ドラッグで動かす) */
+.scroll-view {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  overflow-anchor: none;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+
+.scroll-view::-webkit-scrollbar {
+  display: none;
+}
+
+.scroll-track {
+  position: relative;
+  margin: 0 auto;
+}
+
+.scroll-page {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  overflow: hidden;
+}

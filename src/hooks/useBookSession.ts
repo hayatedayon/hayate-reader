@@ -1,0 +1,267 @@
+// 本を開く・閉じる。前の本を閉じ、キャッシュと画面のビューを空にし、新しい本の書誌と
+// 記録 (読書位置・印) を読んで、前回の場所で最初のビューを出す。
+//
+// 開くたびに世代 (`loadSeqRef`) を増やし、開いている途中に別の本を開いた・閉じたら、前の
+// 開き方は `await` の後で自分が古いと気づいてやめる。ほかのサブフックと同じく、useEpub の
+// ref を読む getter の文脈オブジェクトを受け取る。
+
+import { useCallback, useEffect, useRef } from "react";
+import { closeBook, getChapter, openBook, openBookRecords, type BookRecords } from "../api";
+import type { Bookmark } from "../reader/annotations";
+import { annotationStart } from "../reader/annotations";
+import { recordedPosition, type StartPosition } from "../reader/chapterPosition";
+import type { Highlight } from "../reader/highlights";
+import { canChooseFixedView, canShiftFixedSpread } from "../reader/rendition";
+import { restorablePosition } from "../reader/readingState";
+import { cleanupIframe } from "../reader/views";
+import { chooseWritingMode, detectWritingMode } from "../reader/writingMode";
+import { choiceKey } from "../reader/writingModeChoices";
+import {
+  initialBookState,
+  initialNavState,
+  type BookState,
+  type LoadingState,
+  type Locator,
+  type NavPosition,
+  type NavState,
+} from "../reader/types";
+import type { ChapterContent, EpubBookInfo, TocItem } from "../types/epub";
+import { toReaderError } from "../i18n/errors";
+import type { ChapterError } from "./useChapterDisplay";
+import type { useAnnotations } from "./useAnnotations";
+import type { useReadingState } from "./useReadingState";
+import type { useReadingLog } from "./useReadingLog";
+import { loadBookSettings } from "../bookSettings";
+
+/**
+ * 本を開く・閉じるときに useEpub が持つもの。getter と `setPosition`・`setIframes`・
+ * `setBook` は ref を読み書きする。それ以外の関数はどれも変わらないものなので、最初の
+ * 描画のものを持ち続けてよい。
+ */
+export interface BookSessionContext {
+  book: BookState;
+  /** 本の状態を替える (ref と state の両方) */
+  setBook: (state: BookState) => void;
+  setPosition: (position: NavPosition) => void;
+  /** 見えているビューの iframe。枠の順 */
+  iframes: HTMLIFrameElement[];
+  setIframes: (iframes: HTMLIFrameElement[]) => void;
+  setNavState: (state: NavState) => void;
+  setLoadingState: (state: LoadingState) => void;
+  setChapterError: (error: ChapterError | null) => void;
+  showLocation: (index: number, page: StartPosition, force?: boolean, locate?: Locator) => Promise<void>;
+  /** 待っている移動と描画を無効にする (useChapterDisplay) */
+  invalidateLocation: () => void;
+  /** 読書位置 (useReadingState) と印の書き出し (useAnnotations) */
+  reading: Pick<ReturnType<typeof useReadingState>, "openBook" | "closeBook">;
+  /** 読んでいた時間と読み終えた回の記録 (useReadingLog) */
+  readingLog: Pick<ReturnType<typeof useReadingLog>, "openBook" | "closeBook">;
+  annotations: Pick<ReturnType<typeof useAnnotations>, "open" | "close">;
+  restoreBookmarks: (saved: Bookmark[], toc: TocItem[], spine: EpubBookInfo["spine"]) => void;
+  restoreHighlights: (saved: Highlight[]) => void;
+  clearBookmarks: () => void;
+  clearHighlights: () => void;
+  resetHistory: () => void;
+  resetViews: () => void;
+  /** 固定ページの拡大を捨てる (usePageZoom) */
+  resetPageZoom: () => void;
+  /** 縦スクロールの表示を捨てる (useScrollMode) */
+  resetScroll: () => void;
+  resetLoader: () => void;
+  cacheChapter: (index: number, chapter: ChapterContent) => void;
+  resetPageCounts: (key: string) => void;
+}
+
+export function useBookSession(ctxRef: React.RefObject<BookSessionContext>) {
+  /**
+   * 本を開くたび (と閉じるとき) に増やす。開いている途中に別の本を開いた・閉じたら、前の
+   * 開き方は `await` の後で自分が古いと気づいてやめる。やめずに続けると、画面の本と
+   * 読書位置を記録している本 (useReadingState) が食い違い、画面の本の位置が別の本の
+   * 記録として保存される。
+   */
+  const loadSeqRef = useRef(0);
+  /** 開いている途中の本 (無ければ null)。やめた開き方が、後から開いた同じ本を閉じないため */
+  const loadingPathRef = useRef<string | null>(null);
+
+  /**
+   * 本を前回読んだところで開く。Hayate Library が頼んだときは `bookmarkId` のしおりの位置で
+   * 開く。
+   */
+  const loadBook = useCallback(
+    async (path: string, options: { bookmarkId?: string } = {}) => {
+      const ctx = ctxRef.current;
+      const seq = ++loadSeqRef.current;
+      loadingPathRef.current = path;
+      const superseded = () => seq !== loadSeqRef.current;
+      /**
+       * やめた開き方が Rust 側で開いた本を閉じる。後から開いている・もう開いた同じ本は閉じない
+       */
+      const abandon = () => {
+        if (loadingPathRef.current === path || ctx.book.bookPath === path) return;
+        closeBook(path).catch(() => {
+          // 閉じるときのエラーは無視する
+        });
+      };
+      ctx.setLoadingState({ isLoading: true, error: null });
+      ctx.setChapterError(null);
+
+      try {
+        // 前の本の位置を書き出してから、前の本を閉じる
+        ctx.reading.closeBook();
+        ctx.readingLog.closeBook();
+        ctx.annotations.close();
+        const previousPath = ctx.book.bookPath;
+        if (previousPath && previousPath !== path) {
+          try {
+            await closeBook(previousPath);
+          } catch {
+            // 閉じるときのエラーは無視する
+          }
+        }
+        if (superseded()) return;
+
+        // キャッシュ・ページ数・今のビューを空にする
+        ctx.resetLoader();
+        ctx.resetPageCounts("");
+        ctx.resetViews();
+        ctx.resetPageZoom();
+        ctx.resetScroll();
+        ctx.iframes.forEach(cleanupIframe);
+        ctx.setIframes([]);
+
+        // 書誌と目次だけ。章はたどり着いたときに取る
+        const bookInfo = await openBook(path);
+        if (superseded()) return abandon();
+        const firstChapter = await getChapter(path, 0);
+        if (superseded()) return abandon();
+        ctx.cacheChapter(0, firstChapter);
+
+        // 本が求めるレイアウトと、前回利用者が逆の向きにしたなら、そのときの選択 (本ごとの設定。
+        // Rust 側がメモリから返すので速い。読書位置の記録を読むのと並べて待つ)
+        const own = detectWritingMode(bookInfo.metadata, firstChapter.content ?? "");
+        const bookKey = choiceKey(bookInfo.fingerprint ?? "", path);
+        const bookSettingsRead = loadBookSettings(bookKey);
+        const { layout, spread, viewport_width: viewportWidth, viewport_height: viewportHeight } = bookInfo.metadata;
+        const shiftAvailable = canShiftFixedSpread(bookInfo.spine, layout);
+        const viewChoosable = canChooseFixedView(bookInfo.spine, layout);
+        // 本が書いていなければ空のまま。画面が、表示している言語で「無題」にあたる言葉を
+        // 出す
+        const { title, author } = bookInfo.metadata;
+        // 表示用の著者の一覧。記録や識別子には使わない (それは上の `author`)
+        const authors = bookInfo.metadata.authors ?? [];
+
+        // 前に読んだことがあれば前回読んだところと、付けた印。どちらも、ファイルが
+        // 前にあった場所で、指紋から見つかることがある。ほかの端末の記録は Rust 側が
+        // ここで 1 度だけ合わせる
+        const opened = {
+          path,
+          identifier: bookInfo.metadata.identifier ?? "",
+          fingerprint: bookInfo.fingerprint ?? "",
+          title,
+          author,
+          // 共有ファイルにも書く。Library と、ほかの端末の最近読んだ本が全員を出せるように
+          authors,
+        };
+        let records: BookRecords = { state: null, annotations: null };
+        try {
+          records = await openBookRecords(opened);
+        } catch (err) {
+          // 記録を読めなくても、本は最初から開ける
+          console.error("Failed to read the records of the book:", err);
+        }
+        const bookSettings = await bookSettingsRead;
+        if (superseded()) return abandon();
+        const { writingMode, pageDirection } = chooseWritingMode(own, bookSettings.writingMode);
+        ctx.reading.openBook(opened, records.state);
+        ctx.readingLog.openBook(opened, records.readingLog);
+        const marks = ctx.annotations.open(opened, records.annotations);
+        const start =
+          annotationStart(marks, options.bookmarkId, bookInfo.total_chapters) ??
+          restorablePosition(records.state, bookInfo.total_chapters);
+        ctx.restoreBookmarks(marks.bookmarks, bookInfo.toc, bookInfo.spine);
+        ctx.restoreHighlights(marks.highlights);
+        ctx.resetHistory();
+
+        ctx.setBook({
+          bookInfo,
+          toc: bookInfo.toc,
+          title,
+          author,
+          authors,
+          writingMode,
+          pageDirection,
+          ownWritingMode: own.writingMode,
+          ownPageDirection: own.pageDirection,
+          bookPath: path,
+          canShiftFixedSpread: shiftAvailable,
+          fixedSpreadShifted: shiftAvailable && bookSettings.spreadShift,
+          canChooseFixedView: viewChoosable,
+          fixedView: viewChoosable ? (bookSettings.fixedView ?? "fit") : "fit",
+          layout,
+          spread,
+          viewportWidth,
+          viewportHeight,
+        });
+        loadingPathRef.current = null;
+
+        ctx.setPosition({ chapterIndex: 0, page: 0, totalPages: 1, settled: true });
+        ctx.setNavState({ ...initialNavState, currentChapter: firstChapter });
+        ctx.setLoadingState({ isLoading: false, error: null });
+
+        // 読んだ位置が無ければ、最初のスパインの項目 (表紙)
+        await ctx.showLocation(start?.chapterIndex ?? 0, start ? recordedPosition(start) : 0, true);
+      } catch (err) {
+        if (superseded()) return abandon();
+        loadingPathRef.current = null;
+        ctx.setLoadingState({ isLoading: false, error: toReaderError(err) });
+      }
+    },
+    [ctxRef]
+  );
+
+  const cleanup = useCallback(async () => {
+    const ctx = ctxRef.current;
+    // 待っている描画と移動、開いている途中の本を無効にする
+    ctx.invalidateLocation();
+    loadSeqRef.current += 1;
+    loadingPathRef.current = null;
+    ctx.reading.closeBook();
+    ctx.readingLog.closeBook();
+    ctx.annotations.close();
+    ctx.clearBookmarks();
+    ctx.clearHighlights();
+    ctx.resetHistory();
+
+    ctx.resetViews();
+    ctx.resetPageZoom();
+    ctx.resetScroll();
+    ctx.iframes.forEach(cleanupIframe);
+    ctx.setIframes([]);
+    ctx.resetLoader();
+    ctx.resetPageCounts("");
+
+    const path = ctx.book.bookPath;
+    if (path) {
+      try {
+        await closeBook(path);
+      } catch {
+        // 無視する
+      }
+    }
+
+    ctx.setBook(initialBookState);
+    ctx.setPosition({ chapterIndex: 0, page: 0, totalPages: 1, settled: true });
+    ctx.setNavState(initialNavState);
+    ctx.setChapterError(null);
+    ctx.setLoadingState({ isLoading: false, error: null });
+  }, [ctxRef]);
+
+  useEffect(() => {
+    return () => {
+      void cleanup();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  return { loadBook, cleanup };
+}

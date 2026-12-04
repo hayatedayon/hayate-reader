@@ -1,0 +1,76 @@
+name: バグ報告 / Bug report
+description: 表示崩れ、クラッシュ、動作しない機能の報告 / Report a rendering problem, a crash, or a feature that does not work
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        日本語・英語のどちらでも構いません。 / Japanese or English is fine.
+
+        報告をありがとうございます。再現手順や対象の本の情報があると、原因を調べやすくなります。
+        Thank you for the report! Steps to reproduce and details about the book make the problem much easier to track down.
+
+        脆弱性の報告はここではなく [Security タブ](https://github.com/hayatedayon/hayate-reader/security/advisories/new) から非公開でお願いします。
+        Please report vulnerabilities privately through the [Security tab](https://github.com/hayatedayon/hayate-reader/security/advisories/new) instead.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: 何が起きましたか / What happened
+      description: 期待した動作と、実際に起きたことを書いてください。 / Describe what you expected and what actually happened.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 再現手順 / Steps to reproduce
+      placeholder: |
+        1. EPUB を開く
+        2. 3 ページ進む
+        3. ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: book
+    attributes:
+      label: 対象の本について / About the book
+      description: |
+        表示崩れの報告では特に重要です。ファイルを添付できるのは、パブリックドメインの作品や自分で作った本など、公開してよいものだけです。購入した本は添付せず、本の作りが分かる情報を書いてください。
+        Especially important for rendering problems. Attach a file only if it may be shared publicly, such as a public-domain work or a book you made yourself. Do not attach books you bought; describe how the book is built instead.
+      placeholder: |
+        - 形式 / Format (EPUB 2, EPUB 3, CBZ, 青空文庫 / Aozora Bunko text):
+        - 縦書き / 横書き / Vertical or horizontal:
+        - リフロー型 / 固定レイアウト / Reflowable or fixed layout:
+        - 制作ツール、配信元（分かれば） / Authoring tool or store (if known):
+
+  - type: input
+    id: version
+    attributes:
+      label: Hayate Reader のバージョン / Version
+      placeholder: "0.1.0"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: OS
+      options:
+        - Windows (64bit / x64)
+        - Windows (32bit / x86)
+        - macOS (Apple Silicon)
+        - macOS (Intel)
+        - Linux (.deb)
+        - Linux (.rpm)
+        - Linux (.AppImage)
+        - Portable 版 / Portable build (Windows / Linux)
+        - ソースからビルド / Built from source
+    validations:
+      required: true
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: スクリーンショット・補足 / Screenshots and anything else

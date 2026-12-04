@@ -1,0 +1,11 @@
+/* 設定パネルの、ふだんは畳んでおく設定 */
+/* 開け閉めの三角を出すため、見出しの flex をやめて list-item に戻す */
+.setting-advanced > summary {
+  display: list-item;
+  cursor: pointer;
+  color: var(--text-secondary);
+}
+
+.setting-advanced[open] > summary {
+  margin-bottom: 16px;
+}

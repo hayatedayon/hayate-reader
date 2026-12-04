@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name={{name}}
+Comment={{comment}}
+Icon={{icon}}
+# %F hands the double-clicked file paths to the app. Without a field code the
+# file manager launches it with no arguments and the book never opens, which is
+# why this template exists at all - the bundler's default Exec line has none.
+Exec={{exec}} %F
+Categories={{categories}}
+Terminal=false
+StartupWMClass={{exec}}
+# Kept in step with bundle.fileAssociations in tauri.conf.json by hand: the
+# desktop template has no variable for the mime type.
+MimeType=application/epub+zip;application/vnd.comicbook+zip;application/x-cbz;

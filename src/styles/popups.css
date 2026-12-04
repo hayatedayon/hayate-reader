@@ -1,0 +1,251 @@
+/* 選んだ文字やマーカーのそばに出すメニュー (SelectionMenu.tsx)。章のエラーと同じく、
+   ページ送りの領域 (100) より上 */
+.selection-menu {
+  position: fixed;
+  z-index: 120;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background-color: var(--bg-secondary);
+  color: var(--text-primary);
+  box-shadow: 0 4px 16px var(--shadow-color);
+  font-size: 13px;
+  writing-mode: horizontal-tb;
+}
+
+/* 項目が多く、狭いウィンドウ (最小の 400px) では 1 行に収まらない (SelectionMenu.tsx が測って付ける)。
+   色の行と操作の行の 2 段。仕切りを、行を分ける全幅の線にする。操作の行も収まらなければ折り返す */
+.selection-menu.stacked {
+  flex-wrap: wrap;
+  justify-content: center;
+  max-width: calc(100vw - 16px);
+  box-sizing: border-box;
+}
+
+.selection-menu.stacked .selection-menu-divider {
+  flex: 0 0 100%;
+  width: auto;
+  height: 1px;
+  align-self: auto;
+}
+
+.selection-color {
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--border-color);
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.selection-color.active,
+.selection-color:hover {
+  outline: var(--focus-width) solid var(--focus-color);
+  outline-offset: 1px;
+}
+
+.selection-menu-divider {
+  width: 1px;
+  align-self: stretch;
+  background-color: var(--border-color);
+}
+
+.selection-action {
+  padding: 4px 8px;
+  white-space: nowrap;
+  border: none;
+  border-radius: var(--radius-small);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.selection-action:hover {
+  background-color: var(--bg-tertiary);
+}
+
+.selection-action.danger {
+  color: var(--danger-color);
+}
+
+/* 注の番号のそばに出す注 (FootnotePopup.tsx)。選択のメニューと同じ見た目。文字は
+   本のものだが、アプリ自身のフォントで組む。本のスタイルはこの窓には届かない */
+.footnote-popup {
+  position: fixed;
+  z-index: 120;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: min(420px, calc(100vw - 16px));
+  max-height: min(50vh, 360px);
+  padding: 10px 12px 6px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background-color: var(--bg-secondary);
+  color: var(--text-primary);
+  box-shadow: 0 4px 16px var(--shadow-color);
+  font-size: 14px;
+  line-height: 1.7;
+  writing-mode: horizontal-tb;
+}
+
+.footnote-body {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.footnote-body p {
+  margin: 0 0 0.5em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.footnote-loading {
+  color: var(--text-secondary);
+}
+
+.footnote-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+  border-top: 1px solid var(--border-color);
+  padding-top: 4px;
+}
+
+/* ページの上に出す短い知らせ (NoticeBanner.tsx)。章のエラーと同じ場所に置き、失敗は同じ枠で
+   囲む */
+.notice-banner {
+  position: fixed;
+  left: 50%;
+  bottom: 72px;
+  z-index: 130;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: min(560px, calc(100% - 32px));
+  padding: 10px 10px 10px 16px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background-color: var(--bg-secondary);
+  color: var(--text-primary);
+  box-shadow: 0 4px 16px var(--shadow-color);
+  font-size: 14px;
+  writing-mode: horizontal-tb;
+}
+
+/* 本の外へのリンク: 知らせの下に、本が書いたアドレスを文字として出す */
+.notice-banner .notice-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.notice-banner .notice-address {
+  font-size: 12px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.notice-banner.failed {
+  border-color: var(--danger-color);
+}
+
+.notice-banner .error-detail {
+  font-size: 12px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+  max-height: 6em;
+  overflow-y: auto;
+}
+
+/* 保存できない印は画面に残す。知らせを閉じても、失われる前に分かるようにする。 */
+.annotations-unsaved {
+  position: fixed;
+  top: 72px;
+  right: 16px;
+  z-index: 130;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: min(560px, calc(100% - 32px));
+  padding: 10px 16px;
+  border: 1px solid var(--danger-color);
+  border-radius: 8px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: 14px;
+}
+
+/* キーボードで選んでいるリンク・注の番号の枠 (LinkFocus.tsx)。章の iframe の外に重ねる。
+   マウスもフォーカスも受けない。枠の内側と外側で色を変え、明るい背景でも暗い背景でも見える */
+.link-focus {
+  position: fixed;
+  inset: 0;
+  z-index: 110;
+  pointer-events: none;
+}
+
+.link-focus-box {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px solid var(--accent-color);
+  border-radius: 3px;
+  box-shadow: 0 0 0 2px var(--bg-primary);
+}
+
+/* 高コントラストの設定では、枠を太く、文字の色にする */
+@media (prefers-contrast: more) {
+  .link-focus-box {
+    border-width: 3px;
+    border-color: var(--text-primary);
+  }
+}
+
+/* 状態の行は、ツールバーの帯に出す。帯は本文の外にあるので、本文にも、ページの残り数の行にも
+   重ならない (余白が 0 でも、どの大きさのウィンドウでも)。選んでいる間はツールバーのボタンを
+   隠して、その上を同じ色で覆う (キーボードで選んでいる間は使わない。押しても何も起きない)。
+   文字は 1 行に収め、長いものは省略する (読み上げは DOM の全文) */
+.app.link-selecting .toolbar > * {
+  visibility: hidden;
+}
+
+.link-focus-status {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 0;
+  z-index: 130;
+  box-sizing: border-box;
+  height: 52px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 1px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--border-color);
+  background-color: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: 14px;
+  line-height: 1.3;
+  writing-mode: horizontal-tb;
+  pointer-events: none;
+}
+
+.link-focus-text,
+.link-focus-hint {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.link-focus-hint {
+  font-size: 12px;
+  color: var(--text-secondary);
+}

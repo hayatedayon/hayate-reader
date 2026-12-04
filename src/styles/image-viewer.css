@@ -1,0 +1,66 @@
+/* 画像の拡大表示 */
+.image-viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  overflow: hidden;
+  background-color: rgba(0, 0, 0, 0.85);
+  cursor: zoom-out;
+  touch-action: none;
+  user-select: none;
+}
+
+.image-viewer-picture {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  max-width: none;
+  cursor: zoom-in;
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.5);
+}
+
+.image-viewer.zoomed .image-viewer-picture {
+  cursor: grab;
+}
+
+.image-viewer.zoomed .image-viewer-picture:active {
+  cursor: grabbing;
+}
+
+.image-viewer-controls {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 8px;
+  background-color: rgba(0, 0, 0, 0.6);
+  cursor: default;
+}
+
+.image-viewer-controls button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 36px;
+  height: 36px;
+  padding: 0 6px;
+  border: none;
+  border-radius: var(--radius-small);
+  background-color: transparent;
+  color: #f0f0f0;
+  font: inherit;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.image-viewer-controls button:hover {
+  background-color: rgba(255, 255, 255, 0.15);
+}
+
+.image-viewer-percent {
+  min-width: 56px;
+}

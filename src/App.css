@@ -1,0 +1,26 @@
+/* アプリ全体の CSS の入口。規則の順序で勝ち負けが決まるので、下の順に読み込む
+   (元は 1 つのファイルだった。並べ替えない)。中身は src/styles/ にある。 */
+@import "./styles/base.css";
+@import "./styles/toolbar.css";
+@import "./styles/segmented.css";
+@import "./styles/viewer.css";
+@import "./styles/panels.css";
+@import "./styles/sidebar.css";
+@import "./styles/recent-books.css";
+@import "./styles/settings.css";
+@import "./styles/screens.css";
+@import "./styles/slider.css";
+@import "./styles/language-select.css";
+@import "./styles/theme-editor.css";
+@import "./styles/page-error.css";
+@import "./styles/image-viewer.css";
+@import "./styles/controls.css";
+@import "./styles/dialogs.css";
+@import "./styles/licenses.css";
+@import "./styles/book-end.css";
+@import "./styles/popups.css";
+@import "./styles/annotations.css";
+@import "./styles/reading-status.css";
+@import "./styles/settings-details.css";
+@import "./styles/responsive.css";
+@import "./styles/forced-colors.css";

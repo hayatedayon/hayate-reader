@@ -1,0 +1,123 @@
+/* 最初の画面の、最近読んだ本 */
+.recent-books {
+  width: 100%;
+  margin-top: 40px;
+  text-align: left;
+}
+
+.recent-title {
+  margin-bottom: 8px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.recent-list {
+  list-style: none;
+  max-height: 34vh;
+  overflow-y: auto;
+}
+
+.recent-item {
+  display: flex;
+  align-items: stretch;
+  border-radius: 8px;
+}
+
+.recent-item:hover {
+  background-color: var(--bg-secondary);
+}
+
+.recent-item.missing .recent-book-title {
+  text-decoration: line-through;
+}
+
+.recent-link {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 10px 8px 10px 12px;
+  border: none;
+  border-radius: 8px;
+  background-color: transparent;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  font-size: 14px;
+}
+
+.recent-link:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.recent-book-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+/* 題名・著者の行・進み具合の線は、それぞれ 1 行にする。著者が長くても次の行へ回さず、行の高さを
+   そろえる。省略するのは著者だけで (進み具合と日付は縮めない)、全文は title に出す */
+.recent-meta {
+  display: flex;
+  gap: 10px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.recent-meta > * {
+  white-space: nowrap;
+}
+
+.recent-progress,
+.recent-date {
+  flex-shrink: 0;
+}
+
+.recent-author {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.recent-bar {
+  display: block;
+  height: 3px;
+  border-radius: 999px;
+  background-color: var(--bg-tertiary);
+  overflow: hidden;
+}
+
+.recent-bar.placeholder {
+  visibility: hidden;
+}
+
+.recent-bar-fill {
+  display: block;
+  height: 100%;
+  background-color: var(--accent-color);
+}
+
+.recent-forget {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  border: none;
+  border-radius: 8px;
+  background-color: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: color 0.2s;
+}
+
+.recent-forget:hover {
+  color: var(--text-primary);
+}

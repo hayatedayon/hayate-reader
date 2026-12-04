@@ -1,0 +1,81 @@
+/* グループの主な操作ではないボタン */
+.secondary-button {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background-color: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+  font-size: 14px;
+  transition: background-color 0.2s;
+}
+
+.secondary-button:hover {
+  background-color: var(--bg-secondary);
+}
+
+/* 端末間の同期: フォルダと、それに対してできること */
+.sync-folder {
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.sync-folder.sync-off {
+  color: var(--text-secondary);
+}
+
+.sync-buttons {
+  display: flex;
+  gap: 8px;
+}
+
+.sync-buttons .secondary-button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.sync-error {
+  color: var(--danger-color);
+}
+
+/* オン・オフの設定 */
+.setting-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.setting-checkbox input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent-color);
+}
+
+/* 印を付けたページに書いたメモ */
+.bookmark-note {
+  margin-top: 4px;
+  padding: 6px 8px;
+  border-left: 3px solid var(--accent-color);
+  border-radius: 4px;
+  background-color: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+  line-clamp: 6;
+  overflow: hidden;
+}
+
+.bookmark-item.has-note .bookmark-edit-note {
+  color: var(--accent-ink);
+}

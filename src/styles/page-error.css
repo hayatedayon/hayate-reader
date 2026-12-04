@@ -1,0 +1,56 @@
+/* 読んでいる途中で読み込めなかったページ。画面のページはそのままなので、
+   置き換えずにその上に重ねる */
+.chapter-error {
+  position: absolute;
+  left: 50%;
+  /* 上に置き、下からせり上がる位置スライダーと重ならないようにする */
+  top: 16px;
+  /* ページ全体を覆うページ送りの領域 (100) より上 */
+  z-index: 110;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: min(560px, calc(100% - 32px));
+  padding: 12px 12px 12px 16px;
+  border: 1px solid var(--danger-color);
+  border-radius: 8px;
+  background-color: var(--bg-secondary);
+  color: var(--text-primary);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+  writing-mode: horizontal-tb;
+}
+
+.chapter-error-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: 14px;
+}
+
+.chapter-error-text .error-detail {
+  margin-top: 2px;
+  font-size: 12px;
+}
+
+.chapter-error-retry,
+.chapter-error-close {
+  flex-shrink: 0;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-small);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.chapter-error-retry {
+  padding: 6px 12px;
+}
+
+.chapter-error-close {
+  width: 28px;
+  height: 28px;
+  font-size: 18px;
+  line-height: 1;
+}
