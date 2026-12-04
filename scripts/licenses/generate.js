@@ -110,6 +110,13 @@ const COMPONENTS = [
     vendored: "webview2-sdk.txt",
   },
   {
+    // Tauri の Linux パッケージに入る、asset プロトコル用の GStreamer プラグイン。
+    crate: "tauri",
+    name: "gst-plugin-tauri 0.0.2 (Tauri GStreamer plugin bundled with the Linux installers)",
+    url: "https://github.com/tauri-apps/tauri-gstreamer-plugin/tree/gst-plugin-tauri-v0.0.2",
+    vendored: "tauri-gstreamer-plugin-MIT.txt",
+  },
+  {
     // Tauri の NSIS で作る Windows のインストーラが、このプラグインを使う
     crate: "tauri",
     name: "nsis-tauri-utils (the plugin inside the Windows .exe installer)",

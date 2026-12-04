@@ -93,6 +93,8 @@ while IFS= read -r -d '' file; do
   case "$rel" in
     # アプリ自身 (実行ファイル・リソース・デスクトップエントリ・アイコン)
     "usr/bin/$crate_name" | "usr/lib/$app_name/"* | usr/share/applications/* | usr/share/icons/*) continue ;;
+    # Tauri が公式リリースから同梱するプラグイン。条文は THIRD_PARTY_LICENSES.txt に載せる。
+    usr/lib/gstreamer-1.0/libgsttauriasset.so) continue ;;
     # linuxdeploy が一部のライブラリと一緒にコピーする copyright ファイル
     usr/share/doc/*) continue ;;
   esac
