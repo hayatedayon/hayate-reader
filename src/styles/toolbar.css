@@ -11,6 +11,19 @@
   transition: background-color 0.3s, border-color 0.3s;
 }
 
+.fullscreen-reading .toolbar {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 60;
+}
+
+@media not (prefers-contrast: more) {
+  .fullscreen-reading .toolbar.idle:not(:has(:focus-visible)) {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
 /* 読んでいる間でポインタが止まっている: ボタンを隠し、帯をページの色に溶かす。帯の高さは
    変えない (本文の場所が動かず、ページの区切りも変わらない)。キーボードでツールバーに
    移ったときは出す */

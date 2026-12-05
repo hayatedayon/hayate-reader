@@ -520,7 +520,7 @@ export function useEpub(
   });
 
   const { setWritingMode, setPageDirection, toggleFixedSpreadShift, setFixedView, toggleFixedView } =
-    useRelayout(relayoutCtxRef, settings, pageCounts);
+    useRelayout(relayoutCtxRef, containerRef, settings, pageCounts);
 
   // ---- 本を開く・閉じる ----
 

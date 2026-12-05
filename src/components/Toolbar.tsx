@@ -195,8 +195,9 @@ export function Toolbar({
         <button
           className="toolbar-button icon-only"
           onClick={onToggleFullscreen}
-          title={fullscreenLabel}
+          title={`${fullscreenLabel} (F11)`}
           aria-label={fullscreenLabel}
+          aria-keyshortcuts="F11"
         >
           {isFullscreen ? (
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">

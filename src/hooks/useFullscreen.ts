@@ -13,16 +13,29 @@ export function useFullscreen() {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const windowRef = useRef(getCurrentWebviewWindow());
 
-  const toggleFullscreen = useCallback(async () => {
+  const changeFullscreen = useCallback(async (next?: boolean) => {
     try {
       const appWindow = windowRef.current;
-      const currentFullscreen = await appWindow.isFullscreen();
-      await appWindow.setFullscreen(!currentFullscreen);
-      setIsFullscreen(!currentFullscreen);
+      const fullscreen = next ?? !(await appWindow.isFullscreen());
+      await appWindow.setFullscreen(fullscreen);
+      setIsFullscreen(fullscreen);
     } catch (e) {
-      console.error("Failed to toggle fullscreen:", e);
+      console.error("Failed to change fullscreen:", e);
     }
   }, []);
+
+  const toggleFullscreen = useCallback(() => changeFullscreen(), [changeFullscreen]);
+  const exitFullscreen = useCallback(() => changeFullscreen(false), [changeFullscreen]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "F11" || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      e.preventDefault();
+      if (!e.repeat) void toggleFullscreen();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [toggleFullscreen]);
 
   useEffect(() => {
     const appWindow = windowRef.current;
@@ -47,5 +60,5 @@ export function useFullscreen() {
     };
   }, []);
 
-  return { isFullscreen, toggleFullscreen };
+  return { isFullscreen, toggleFullscreen, exitFullscreen };
 }

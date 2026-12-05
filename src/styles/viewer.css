@@ -37,6 +37,10 @@
   /* background: rgba(255, 0, 0, 0.2); */
 }
 
+.fullscreen-reading .nav-zone {
+  z-index: 55;
+}
+
 /* ホバーの効果は付けない。読んでいる間は気が散る */
 
 /* 下の 60px は位置スライダーのために空けておく */

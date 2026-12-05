@@ -34,6 +34,7 @@ export interface RelayoutContext {
 
 export function useRelayout(
   ctxRef: React.RefObject<RelayoutContext>,
+  containerRef: React.RefObject<HTMLDivElement | null>,
   settings: ThemeSettings,
   /** 本全体のページ数。数え終えた章が増えるたびに変わる */
   pageCounts: (number | undefined)[]
@@ -149,11 +150,18 @@ export function useRelayout(
     if (view?.ready) ctx.prerenderNeighbours(view);
   }, [pageCounts, ctxRef]);
 
-  // ウィンドウの大きさが変わったら、今のビューを描き直す
+  // ウィンドウを動かさずにツールバーを重ねたときも、読書領域の大きさに合わせて描き直す。
   useEffect(() => {
+    const viewer = containerRef.current?.parentElement;
+    if (!viewer) return;
+    let width = viewer.clientWidth;
+    let height = viewer.clientHeight;
     let resizeTimeout: ReturnType<typeof setTimeout> | null = null;
 
-    const handleResize = () => {
+    const observer = new ResizeObserver(() => {
+      if (width === viewer.clientWidth && height === viewer.clientHeight) return;
+      width = viewer.clientWidth;
+      height = viewer.clientHeight;
       if (resizeTimeout) clearTimeout(resizeTimeout);
       resizeTimeout = setTimeout(() => {
         const ctx = ctxRef.current;
@@ -161,14 +169,14 @@ export function useRelayout(
           void ctx.showLocation(ctx.position.fixedPageIndex ?? ctx.position.chapterIndex, currentStart(), true);
         }
       }, 200);
-    };
+    });
 
-    window.addEventListener("resize", handleResize);
+    observer.observe(viewer);
     return () => {
-      window.removeEventListener("resize", handleResize);
+      observer.disconnect();
       if (resizeTimeout) clearTimeout(resizeTimeout);
     };
-  }, [ctxRef, currentStart]);
+  }, [containerRef, ctxRef, currentStart]);
 
   return { setWritingMode, setPageDirection, toggleFixedSpreadShift, setFixedView, toggleFixedView };
 }

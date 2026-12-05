@@ -11,7 +11,7 @@
 //   hooks/useNextVolume.ts        最後のページでの次の巻
 //   hooks/useNotice.ts            ページの上の短い知らせ
 //   hooks/useOpenLink.ts          本文のリンクをたどる (リンクを押したときと、マーカーのメニューの項目から)
-//   hooks/useEscape.ts            Esc でパネルを閉じる
+//   hooks/useEscape.ts            Esc でパネルを閉じるか、フルスクリーンを解除する
 //   hooks/useChromeIdle.ts        読んでいる間はツールバーのボタンを隠す
 
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
@@ -97,7 +97,7 @@ function App() {
   const closeLicenses = useCallback(() => setIsLicensesOpen(false), []);
   const openLicenses = useCallback(() => setIsLicensesOpen(true), []);
 
-  const { isFullscreen, toggleFullscreen } = useFullscreen();
+  const { isFullscreen, toggleFullscreen, exitFullscreen } = useFullscreen();
   const { m, language } = useI18n();
   const { notice, show: showNotice, dismiss: dismissNotice } = useNotice();
 
@@ -461,11 +461,15 @@ function App() {
     setIsDisplayOpen(false);
     setIsSettingsOpen((prev) => !prev);
   }, []);
-  // 窓・メニュー・拡大表示は自分で Esc を受けるので、ここはパネルだけ
-  useEscape(anyPanelOpen && !zoomedImage, () => {
-    setIsTocOpen(false);
-    setIsSettingsOpen(false);
-    setIsDisplayOpen(false);
+  // 窓・メニュー・拡大表示は自分で Esc を受ける。パネルが無ければ全画面を解除する。
+  useEscape((anyPanelOpen || isFullscreen) && !zoomedImage, () => {
+    if (anyPanelOpen) {
+      setIsTocOpen(false);
+      setIsSettingsOpen(false);
+      setIsDisplayOpen(false);
+    } else {
+      void exitFullscreen();
+    }
   });
 
   const chrome = useChromeIdle(
@@ -476,7 +480,7 @@ function App() {
   useIframeTitles(containerRef, chapterLabel || m.viewer.bookText);
 
   return (
-    <div className={`app ${isDragging ? "dragging" : ""} ${linkSelection.selection ? "link-selecting" : ""}`}>
+    <div className={`app${isDragging ? " dragging" : ""}${linkSelection.selection ? " link-selecting" : ""}${isFullscreen && hasBook ? " fullscreen-reading" : ""}`}>
       <Toolbar
         title={title}
         author={authorLine}

@@ -39,7 +39,8 @@ When [Hayate Library](https://github.com/hayatedayon/hayate-library) opens a vol
 | Click a picture | Enlarge it. The wheel or a touchpad pinch zooms towards the pointer, dragging moves it, a double click switches between fitted and actual size, and <kbd>Esc</kbd> or a click outside it closes it |
 | Right click | Shows nothing (the webview's Reload would close the book being read). The note and search fields keep the copy and paste menu |
 | Toolbar | Contents, bookmarks and highlights, searching the text, adding or removing a bookmark, notes, going back to where you jumped from, **Aa** (display: creating and choosing themes, vertical or horizontal text, single page or two pages, shifting spreads by one page, fitting a comic page to the window or its width or scrolling it as one column, font size, line height, font, a font from your computer, letter spacing, showing ruby, page width, margins, the middle margin), fullscreen, settings (language, syncing between computers, pre-render depth under Advanced, the keyboard shortcuts, licenses). While you read the buttons fade away; moving the mouse or <kbd>Tab</kbd> brings them back. In a narrow window the labels are dropped and only the icons are shown |
-| <kbd>Esc</kbd> | Close the contents, display and settings panels, and dialogs and menus |
+| <kbd>F11</kbd> | Toggle fullscreen |
+| <kbd>Esc</kbd> | Close an open panel, dialog, menu or enlarged picture. If there is nothing to close, exit fullscreen |
 
 The position slider shows how many pages of the chapter are left, and about how long the chapter and the book will take. Your reading speed is learnt from how long each page stays on screen and how much text it holds, so the estimate gets closer the more you read (until then it assumes 500 characters a minute).
 

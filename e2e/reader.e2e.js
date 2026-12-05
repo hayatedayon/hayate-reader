@@ -4371,6 +4371,61 @@ describe("accessibility: the keyboard alone and what a screen reader is told", (
   }, 60_000);
 });
 
+describe("fullscreen reading", () => {
+  test("F11 fills the viewport and Escape closes panels before exiting", async () => {
+    await open("horizontal");
+    const originalHeight = await page.evaluate(`document.querySelector('.epub-content').clientHeight`);
+    const originalFrame = `window.e2eBeforeFullscreen`;
+    await page.evaluate(`${originalFrame} = document.querySelector('.epub-content iframe:not([style*="visibility: hidden"])')`);
+
+    // Xvfb has no window manager. Stub only the native fullscreen calls so the
+    // real webview has to resize and repaginate even when its viewport stays the same.
+    await page.evaluate(`(() => {
+      const tauri = window.__TAURI_INTERNALS__;
+      const invoke = tauri.invoke;
+      let fullscreen = false;
+      tauri.invoke = (cmd, args, options) => {
+        if (cmd === 'plugin:window|is_fullscreen') return Promise.resolve(fullscreen);
+        if (cmd === 'plugin:window|set_fullscreen') {
+          fullscreen = args.value;
+          return Promise.resolve();
+        }
+        return invoke.call(tauri, cmd, args, options);
+      };
+      window.e2eRestoreFullscreen = () => { tauri.invoke = invoke; };
+    })()`);
+
+    try {
+      await press(page, "F11", { selector: "body" });
+      await waitFor(page, `(() => {
+        const content = document.querySelector('.fullscreen-reading .epub-content');
+        if (!content) return false;
+        const rect = content.getBoundingClientRect();
+        return rect.top === 0 && rect.left === 0 && rect.width === innerWidth && rect.height === innerHeight;
+      })()`);
+      await waitFor(page, `[...document.querySelectorAll('.epub-content iframe')].some((frame) =>
+        frame !== ${originalFrame} && getComputedStyle(frame).visibility !== 'hidden' &&
+        frame.getBoundingClientRect().height > ${originalHeight})`);
+      await waitFor(page, `document.querySelector('.toolbar.idle') !== null`);
+      const screenshots = path.join(RUN_DIR, "screenshots");
+      mkdirSync(screenshots, { recursive: true });
+      writeFileSync(path.join(screenshots, "fullscreen-reading.png"), await page.screenshot());
+
+      await page.evaluate(`window.dispatchEvent(new MouseEvent('mousemove'))`);
+      await waitFor(page, `document.querySelector('.toolbar:not(.idle)') !== null`);
+      expect(await page.evaluate(`document.querySelector('.epub-content').clientHeight`)).toBeGreaterThan(originalHeight);
+      await openDisplay();
+      await press(page, "Escape");
+      await waitFor(page, `document.querySelector('.display-panel.open') === null`);
+      expect(await page.evaluate(`document.querySelector('.fullscreen-reading') !== null`)).toBe(true);
+      await press(page, "Escape");
+      await waitFor(page, `document.querySelector('.epub-content').clientHeight === ${originalHeight}`);
+    } finally {
+      await page.evaluate(`window.e2eRestoreFullscreen(); delete window.e2eRestoreFullscreen; delete ${originalFrame}`);
+    }
+  });
+});
+
 describe("overall", () => {
   test("a screenshot can be taken", async () => {
     const png = await page.screenshot();
