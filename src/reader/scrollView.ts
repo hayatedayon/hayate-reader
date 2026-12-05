@@ -30,7 +30,7 @@ import {
   type PageSize,
 } from "./scrollLayout";
 import type { PageDirection, ViewportSize, WritingMode } from "./types";
-import { buildChapterBlob, createChapterIframeFromUrl } from "./views";
+import { buildChapterBlob, cleanupIframe, createChapterIframeFromUrl } from "./views";
 
 export interface ScrollViewOptions {
   /** スクロールする枠を置く入れ物 */
@@ -282,6 +282,7 @@ export class ScrollView {
     const entry = this.mounted.get(index);
     if (!entry) return false;
     this.mounted.delete(index);
+    cleanupIframe(entry.iframe);
     entry.slot.remove();
     entry.urls.forEach((url) => URL.revokeObjectURL(url));
     if (publish) this.publishIframes();
@@ -571,6 +572,11 @@ export class ScrollView {
     cancelAnimationFrame(this.leftFrame);
     this.host.removeEventListener("scroll", this.onScroll);
     this.unmountAll(false);
+    this.sizes = [];
+    this.heights = new Float64Array(0);
+    this.tops = new Float64Array(0);
+    this.failed.clear();
+    this.failedSizes.clear();
     this.host.remove();
     this.opts.onIframes([]);
   }

@@ -58,8 +58,18 @@ export interface ViewContext {
   onViewReady: () => void;
 }
 
-/** iframe を外し、その文書の元の blob URL を無効にする。 */
+/** iframe を外し、その文書の画像・DOM と元の blob URL を手放す。 */
 export const cleanupIframe = (iframe: HTMLIFrameElement) => {
+  iframe.onload = null;
+  // 展開済みの画像ビットマップや DOM を先に空にし、WebView がメモリを解放しやすくする
+  const doc = iframe.contentDocument;
+  if (doc) {
+    for (const img of doc.querySelectorAll("img")) {
+      img.removeAttribute("src");
+      img.removeAttribute("srcset");
+    }
+    doc.body?.replaceChildren();
+  }
   const blobUrl = iframeBlobUrls.get(iframe);
   if (blobUrl) {
     URL.revokeObjectURL(blobUrl);

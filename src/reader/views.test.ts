@@ -68,11 +68,27 @@ describe("createChapterIframe", () => {
   });
 
   it("lets go of the chapter's document when the frame goes", () => {
-    const iframe = createChapterIframe(chapter, settings, "vertical");
+    const iframe = createChapterIframe(chapter, settings, "vertical", { onLoad: () => {} });
     document.body.append(iframe);
     cleanupIframe(iframe);
     expect(iframe.isConnected).toBe(false);
+    expect(iframe.onload).toBeNull();
     expect(revoked).toEqual([blobs[0]]);
+  });
+
+  it("clears images and body content inside the frame before detaching", () => {
+    const iframe = document.createElement("iframe");
+    iframe.onload = () => {};
+    document.body.append(iframe);
+    const doc = iframe.contentDocument!;
+    setBody(doc, `<img src="book-resource://localhost/t/a.png" srcset="a.png 2x"><p>text</p>`);
+    const img = doc.querySelector("img")!;
+    cleanupIframe(iframe);
+    expect(iframe.isConnected).toBe(false);
+    expect(iframe.onload).toBeNull();
+    expect(img.hasAttribute("src")).toBe(false);
+    expect(img.hasAttribute("srcset")).toBe(false);
+    expect(doc.body.childNodes.length).toBe(0);
   });
 });
 
