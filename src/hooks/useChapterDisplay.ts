@@ -94,11 +94,20 @@ export function useChapterDisplay(ctxRef: React.RefObject<ChapterDisplayContext>
    * 組んだ後にしか分からないので、ビューを出すときに探す。
    */
   const startAnchorRef = useRef<{ seq: number; locate: Locator } | null>(null);
+  /**
+   * 章の読み込みを待っている間の行き先。読み込みの途中でリサイズや設定変更による再レイアウトが
+   * 走っても、古いページへ引き戻さずにこの行き先で組み直す。
+   */
+  const loadingTargetRef = useRef<{ index: number; start: StartPosition; locate?: Locator } | null>(null);
 
   /** 待っている移動と描画を無効にする (本を閉じるとき) */
   const invalidate = useCallback(() => {
     locationSeqRef.current += 1;
+    loadingTargetRef.current = null;
   }, []);
+
+  /** 章の読み込みを待っている途中の行き先 (無ければ null) */
+  const loadingTarget = useCallback(() => loadingTargetRef.current, []);
 
   /**
    * 用意できたビューを `start` で見えるビューにする。`start` はページ (-1 は最後の
@@ -321,17 +330,20 @@ export function useChapterDisplay(ctxRef: React.RefObject<ChapterDisplayContext>
       if (!force) {
         const view = views.readyView(start);
         if (view) {
+          loadingTargetRef.current = null;
           showView(view, page, index);
           return;
         }
       }
 
+      loadingTargetRef.current = { index, start: page, locate };
       try {
         const chapter = await ctx.loadChapter(book.bookPath, start);
         const secondChapter = count === 2 ? await ctx.loadChapter(book.bookPath, start + 1) : undefined;
 
         // 読み込んでいる間に新しい移動が始まった。そちらに譲る
         if (seq !== locationSeqRef.current) return;
+        loadingTargetRef.current = null;
 
         // navState (ページ番号・スライダー) は、ビューの本当の位置が分かってから
         // renderChapter が更新する。仮の位置では更新しない
@@ -340,6 +352,7 @@ export function useChapterDisplay(ctxRef: React.RefObject<ChapterDisplayContext>
         console.error("Failed to load chapter:", err);
         // 画面のページは元の場所のまま。何も起きなかった理由を知らせる
         if (seq === locationSeqRef.current && ctx.book.bookPath === book.bookPath) {
+          loadingTargetRef.current = null;
           ctx.setChapterError({ error: toReaderError(err), chapterIndex: index, page, locate });
         }
       }
@@ -347,5 +360,5 @@ export function useChapterDisplay(ctxRef: React.RefObject<ChapterDisplayContext>
     [ctxRef, renderChapter, setPage, showView]
   );
 
-  return { showLocation, setPage, invalidate };
+  return { showLocation, setPage, invalidate, loadingTarget };
 }

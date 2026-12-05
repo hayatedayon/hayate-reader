@@ -8,7 +8,7 @@
 import { useCallback, useEffect } from "react";
 import { chapterFraction, type StartPosition } from "../reader/chapterPosition";
 import { reflowLayoutKey } from "../reader/chapterHtml";
-import type { BookState, ChapterView, Locator, NavPosition } from "../reader/types";
+import type { BookState, ChapterView, Locator, NavPosition, ReflowLayout } from "../reader/types";
 import { chooseWritingMode } from "../reader/writingMode";
 import { choiceKey } from "../reader/writingModeChoices";
 import type { FixedView, PageDirection, WritingMode } from "../reader/types";
@@ -28,6 +28,10 @@ export interface RelayoutContext {
   showLocation: (index: number, page: StartPosition, force?: boolean, locate?: Locator) => Promise<void>;
   /** 組んでいる途中のビューが向かっている場所 (無ければ undefined) */
   pendingStart: () => StartPosition | undefined;
+  /** 章を読み込んでいる途中の行き先 (無ければ null) */
+  loadingTarget: () => { index: number; start: StartPosition; locate?: Locator } | null;
+  getReflowLayout: () => ReflowLayout | null;
+  isScrollActive: () => boolean;
   viewAt: (start: number) => ChapterView | undefined;
   prerenderNeighbours: (view: ChapterView) => void;
 }
@@ -55,6 +59,18 @@ export function useRelayout(
     return textAnchor != null ? { fraction, textOffset: textAnchor } : { fraction };
   }, [ctxRef]);
 
+  /** 再レイアウトの基準にする行き先。章の読み込み中なら、古いページではなくその行き先を保つ */
+  const relayoutTarget = useCallback(() => {
+    const ctx = ctxRef.current;
+    const loading = ctx.loadingTarget();
+    if (loading) return loading;
+    return {
+      index: ctx.position.fixedPageIndex ?? ctx.position.chapterIndex,
+      start: currentStart(),
+      locate: undefined,
+    };
+  }, [ctxRef, currentStart]);
+
   const setPageDirection = useCallback((direction: PageDirection) => {
     const ctx = ctxRef.current;
     const { book, position } = ctx;
@@ -72,9 +88,10 @@ export function useRelayout(
   useEffect(() => {
     const ctx = ctxRef.current;
     if (ctx.book.bookInfo) {
-      void ctx.showLocation(ctx.position.fixedPageIndex ?? ctx.position.chapterIndex, currentStart(), true);
+      const target = relayoutTarget();
+      void ctx.showLocation(target.index, target.start, true, target.locate);
     }
-  }, [background, text, link, layoutSettings, spreadMode, ctxRef, currentStart]);
+  }, [background, text, link, layoutSettings, spreadMode, ctxRef, relayoutTarget]);
 
   /**
    * 本を、本が求める向きかその逆の向きの、縦書きか横書きで組み、本ごとにその選択を覚える。
@@ -163,11 +180,20 @@ export function useRelayout(
       width = viewer.clientWidth;
       height = viewer.clientHeight;
       if (resizeTimeout) clearTimeout(resizeTimeout);
+      const scheduledBook = ctxRef.current.book.bookPath;
       resizeTimeout = setTimeout(() => {
         const ctx = ctxRef.current;
-        if (ctx.book.bookInfo) {
-          void ctx.showLocation(ctx.position.fixedPageIndex ?? ctx.position.chapterIndex, currentStart(), true);
+        // 本を開く前や別の本で起きたリサイズの遅延タイマーは、新しく開いた本に当てない
+        if (!ctx.book.bookInfo || ctx.book.bookPath !== scheduledBook) return;
+        const loading = ctx.loadingTarget();
+        if (!loading && !ctx.isScrollActive()) {
+          const current = ctx.viewAt(ctx.position.chapterIndex);
+          const layout = ctx.getReflowLayout();
+          // すでに今の寸法で組まれているビューを壊して作り直さない
+          if (current && layout && current.viewKey === layout.viewKey) return;
         }
+        const target = relayoutTarget();
+        void ctx.showLocation(target.index, target.start, true, target.locate);
       }, 200);
     });
 
@@ -176,7 +202,7 @@ export function useRelayout(
       observer.disconnect();
       if (resizeTimeout) clearTimeout(resizeTimeout);
     };
-  }, [containerRef, ctxRef, currentStart]);
+  }, [containerRef, ctxRef, relayoutTarget]);
 
   return { setWritingMode, setPageDirection, toggleFixedSpreadShift, setFixedView, toggleFixedView };
 }

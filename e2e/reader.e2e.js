@@ -379,10 +379,16 @@ async function closePanels() {
   await waitFor(page, `document.querySelector('.display-panel.open, .settings-panel.open, .sidebar.open') === null`);
 }
 
-/** 「表示」のパネルで、1 ページか見開きを選ぶ */
+/** 「表示」のパネルで、1 ページか見開きを選び、組み直した文書が出るまで待つ */
 async function choosePages(button) {
   await openDisplay();
+  const shouldWait = await page.evaluate(`(() => {
+    const el = document.querySelector(${js(button)});
+    return !!el && el.getAttribute('aria-pressed') !== 'true' && !document.querySelector('.epub-content .scroll-view');
+  })()`);
+  if (shouldWait) await page.evaluate(REMEMBER_BOOK_FRAMES);
   await click(page, button);
+  if (shouldWait) await waitForBookView(page, { afterOpen: true });
   await closePanels();
 }
 
@@ -2552,10 +2558,7 @@ describe("fixed-layout pages on whole pixels", () => {
   test("a two-page spread of a comic is made of whole pixels that meet exactly in the middle", async () => {
     await openFile(darkComic(), "Dark pages");
     // 見開きにすると、アプリは見開きの文書を組み直す。組み終えるまで (前の 1 ページの画面が残る間)
-    // ページ送りのキーは無視される (useNavigation の settled) ので、組み直した文書が出てから送る
-    await page.evaluate(REMEMBER_BOOK_FRAMES);
     await choosePages(SPREAD_BUTTON);
-    await waitForBookView(page, { title: "Dark pages", afterOpen: true });
     await press(page, "ArrowLeft", { selector: "body" });
     await waitFor(page, `${visibleGeometry}.length === 2 && ${IMAGES_LOADED}`);
     const [left, right] = await page.evaluate(visibleGeometry);
@@ -2587,8 +2590,17 @@ describe("shifting fixed-layout spreads", () => {
   const visibleTitles = `${READING_FRAMES}.filter(${CHAPTER_LOADED})
     .sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left)
     .map((f) => f.contentDocument?.title)`;
-  const seePages = (titles) => waitFor(page, `JSON.stringify(${visibleTitles}) === ${js(js(titles))}
-    && ${VISIBLE_IMAGES}.every((image) => image.loaded)`);
+  const seePages = async (titles) => {
+    try {
+      await waitFor(
+        page,
+        `JSON.stringify(${visibleTitles}) === ${js(js(titles))} && ${VISIBLE_IMAGES}.every((image) => image.loaded)`,
+      );
+    } catch (error) {
+      const actual = await page.evaluate(`({ titles: ${visibleTitles}, images: ${VISIBLE_IMAGES}, labels: ${PAGE_LABELS} })`).catch(() => null);
+      throw new Error(`${error.message} (actual: ${JSON.stringify(actual)})`, { cause: error });
+    }
+  };
   const pressKey = (key) => press(page, key, { selector: "body" });
 
   test("keeps the open page and its bookmark when shifting a right-to-left CBZ", async () => {
