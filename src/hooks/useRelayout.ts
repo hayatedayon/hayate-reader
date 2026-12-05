@@ -173,12 +173,15 @@ export function useRelayout(
     if (!viewer) return;
     let width = viewer.clientWidth;
     let height = viewer.clientHeight;
+    let dpr = window.devicePixelRatio || 1;
     let resizeTimeout: ReturnType<typeof setTimeout> | null = null;
 
     const observer = new ResizeObserver(() => {
-      if (width === viewer.clientWidth && height === viewer.clientHeight) return;
+      const nextDpr = window.devicePixelRatio || 1;
+      if (width === viewer.clientWidth && height === viewer.clientHeight && dpr === nextDpr) return;
       width = viewer.clientWidth;
       height = viewer.clientHeight;
+      dpr = nextDpr;
       if (resizeTimeout) clearTimeout(resizeTimeout);
       const scheduledBook = ctxRef.current.book.bookPath;
       resizeTimeout = setTimeout(() => {

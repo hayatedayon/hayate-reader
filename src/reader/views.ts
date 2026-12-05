@@ -22,7 +22,7 @@ import { isViewableImageSource, isZoomableSize } from "./imageZoom";
 import { pageLinkFromHit } from "./links";
 import { pointInFrame } from "./framePoint";
 import { calculateTotalPages } from "./pagination";
-import { fitViewportToPixels, getPageSpread } from "./rendition";
+import { fitViewportToPixels, getPageSpread, spreadHalfWidth } from "./rendition";
 import type { Block } from "./pageZoom";
 import type {
   ChapterView,
@@ -362,11 +362,24 @@ export const buildFixedView = (
   const paneCount = secondChapter ? 2 : 1; // 待つページの文書の数
   const view = emptyView("fixed", chapterIndex, paneCount, chapter, layout, paneCount, row);
 
+  const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+
   // `centerWidth`: 中央に置くときの、ページを置く場所の幅 (余りを整数にする)。真ん中に寄せるページは渡さない
-  const makePane = (pageChapter: ChapterContent, maxWidth: number, centerWidth?: number): HTMLDivElement => {
+  const makePane = (
+    pageChapter: ChapterContent,
+    maxWidth: number,
+    side: PaneSide = "single",
+    centerWidth?: number
+  ): HTMLDivElement => {
     const viewport = ctx.chapterViewport(pageChapter);
     // 大きさは整数のピクセルにする。小数だと、body が最後の 1 列を塗り切れず、背景が線に見える
-    const fit = fitViewportToPixels(viewport, maxWidth, fitHeight, { width: centerWidth, height: fitHeight === Infinity ? undefined : containerHeight });
+    const fit = fitViewportToPixels(
+      viewport,
+      maxWidth,
+      fitHeight,
+      { width: centerWidth, height: fitHeight === Infinity ? undefined : containerHeight },
+      dpr
+    );
     const pane = document.createElement("div");
     // ページの拡大 (./pageZoom.ts) が、組んだ塊の場所と大きさをここから測る
     pane.dataset.fixedPane = "";
@@ -383,6 +396,7 @@ export const buildFixedView = (
       view.blobUrls.push(...urls);
       const iframe = createChapterIframe({ ...pageChapter, content }, settings, writingMode, {
         fixed: { viewport, scale: fit.scale },
+        side,
         language: ctx.language,
       });
       iframe.addEventListener("load", () => {
@@ -408,10 +422,10 @@ export const buildFixedView = (
   };
 
   // 見開きの半分。ページは真ん中の余白に寄せる
-  const makeCell = (justify: string, width: number): HTMLDivElement => {
+  const makeCell = (justify: string, flex: string): HTMLDivElement => {
     const cell = document.createElement("div");
-    // 幅は整数 (奇数の幅の半分は x.5 になり、真ん中で 2 枚の間に隙間か重なりができる)
-    cell.style.flex = `0 0 ${width}px`;
+    cell.style.flex = flex;
+    cell.style.minWidth = "0";
     cell.style.height = "100%";
     cell.style.display = "flex";
     cell.style.alignItems = "center";
@@ -425,34 +439,37 @@ export const buildFixedView = (
     spreadEl.style.width = "100%";
     spreadEl.style.height = "100%";
 
-    const leftWidth = Math.floor(containerWidth / 2);
-    const rightWidth = containerWidth - leftWidth;
+    // 継ぎ目 X 座標 (= 左セルの幅) を物理ピクセルでも整数になる位置にそろえ、右セルで残りを埋める
+    const leftWidth = spreadHalfWidth(containerWidth, dpr);
+    const rightWidth = Math.max(1, containerWidth - leftWidth);
     const firstSide = getPageSpread(spine[chapterIndex]?.properties ?? []);
 
     if (secondChapter) {
       // page-spread の指定があればそちらが勝つ。無ければ読む向きで決める
       const firstGoesLeft = firstSide === "left" ? true : firstSide === "right" ? false : pageDirection !== "rtl";
-      const leftCell = makeCell("flex-end", leftWidth);
-      const rightCell = makeCell("flex-start", rightWidth);
-      leftCell.appendChild(makePane(firstGoesLeft ? chapter : secondChapter, leftWidth));
-      rightCell.appendChild(makePane(firstGoesLeft ? secondChapter : chapter, rightWidth));
+      const pageMaxWidth = Math.min(leftWidth, rightWidth);
+      const leftCell = makeCell("flex-end", `0 0 ${leftWidth}px`);
+      const rightCell = makeCell("flex-start", "1 1 0");
+      leftCell.appendChild(makePane(firstGoesLeft ? chapter : secondChapter, pageMaxWidth, "left"));
+      rightCell.appendChild(makePane(firstGoesLeft ? secondChapter : chapter, pageMaxWidth, "right"));
       spreadEl.append(leftCell, rightCell);
     } else if (firstSide === "left" || firstSide === "right") {
       // 1 枚だけのページは見開きの自分の側に置き、もう片側は空ける
-      const leftCell = makeCell("flex-end", leftWidth);
-      const rightCell = makeCell("flex-start", rightWidth);
-      (firstSide === "left" ? leftCell : rightCell).appendChild(makePane(chapter, firstSide === "left" ? leftWidth : rightWidth));
+      const leftCell = makeCell("flex-end", `0 0 ${leftWidth}px`);
+      const rightCell = makeCell("flex-start", "1 1 0");
+      (firstSide === "left" ? leftCell : rightCell).appendChild(
+        makePane(chapter, firstSide === "left" ? leftWidth : rightWidth, firstSide)
+      );
       spreadEl.append(leftCell, rightCell);
     } else {
       // 表紙・page-spread-center: 中央に置き、幅いっぱいを使ってよい
-      const cell = makeCell("center", containerWidth);
-      cell.style.flex = "1 1 100%";
-      cell.appendChild(makePane(chapter, containerWidth, containerWidth));
+      const cell = makeCell("center", "1 1 100%");
+      cell.appendChild(makePane(chapter, containerWidth, "single", containerWidth));
       spreadEl.appendChild(cell);
     }
     row.appendChild(spreadEl);
   } else {
-    row.appendChild(makePane(chapter, containerWidth, containerWidth));
+    row.appendChild(makePane(chapter, containerWidth, "single", containerWidth));
   }
 
   layout.container.appendChild(row);

@@ -311,4 +311,36 @@ describe("buildFixedView", () => {
     expect(measureFixedBlock(document.createElement("div"))).toBeNull();
     destroyView(view);
   });
+
+  it("gives both spread pages identical physical-pixel-aligned widths and seam under fractional DPR", () => {
+    const prevDpr = window.devicePixelRatio;
+    Object.defineProperty(window, "devicePixelRatio", { value: 1.5, configurable: true });
+    try {
+      const oddSpreadLayout: ReflowLayout = {
+        ...layout(true),
+        containerWidth: 1707, // 2560 / 1.5 の丸め幅
+        containerHeight: 960,
+      };
+      const ctx: ViewContext = {
+        ...context("fit"),
+        chapterViewport: () => ({ width: 1178, height: 1667 }),
+      };
+      const view = buildFixedView(page, page, 1, oddSpreadLayout, ctx);
+      const spread = view.row.firstElementChild as HTMLElement;
+      const [leftCell, rightCell] = Array.from(spread.children) as HTMLElement[];
+      const leftWidth = parseFloat(leftCell.style.flexBasis);
+      // 1707 / 2 = 853.5 → 1.5x で物理ピクセル整数になる 852px (1278 物理px) にそろえる
+      expect(leftWidth).toBe(852);
+      expect(rightCell.style.flexGrow).toBe("1");
+      const panes = Array.from(view.row.querySelectorAll<HTMLElement>("[data-fixed-pane]"));
+      expect(panes).toHaveLength(2);
+      expect(panes[0].style.width).toBe(panes[1].style.width);
+      expect(panes[0].style.height).toBe(panes[1].style.height);
+      const paneWidth = parseFloat(panes[0].style.width);
+      expect(paneWidth % 2).toBe(0);
+      destroyView(view);
+    } finally {
+      Object.defineProperty(window, "devicePixelRatio", { value: prevDpr, configurable: true });
+    }
+  });
 });

@@ -107,6 +107,46 @@ export const fitViewport = (viewport: ViewportSize, maxWidth: number, maxHeight:
 };
 
 /**
+ * `dpr` (`window.devicePixelRatio`) のもとで、CSS ピクセルとしても物理ピクセルとしても
+ * 整数になる最小の CSS ピクセル刻み。100%・200%・300% は 1px、150%・250% は 2px、
+ * 125%・175%・225% は 4px。見開きの境目やページの端が物理ピクセルの途中に落ちて、
+ * 隣り合う 2 つの iframe の間に背景の線が出るのを防ぐ。
+ */
+export const physicalPixelStep = (dpr: number = 1): number => {
+  if (!Number.isFinite(dpr) || dpr <= 0) return 1;
+  for (let step = 1; step <= 8; step++) {
+    if (Math.abs(step * dpr - Math.round(step * dpr)) < 1e-4) return step;
+  }
+  return 1;
+};
+
+/**
+ * 見開きの中央の継ぎ目 X 座標 (= 左セルの幅)。CSS ピクセルでも物理ピクセルでも整数になるよう
+ * `physicalPixelStep(dpr)` の倍数に切り下げる。
+ */
+export const spreadHalfWidth = (containerWidth: number, dpr: number = 1): number => {
+  const half = Math.max(1, Math.floor(containerWidth / 2));
+  const step = physicalPixelStep(dpr);
+  return half >= step ? Math.floor(half / step) * step : half;
+};
+
+/**
+ * `target / source` を CSS の `transform: scale(...)` (内部で 32-bit float に丸められる) に
+ * 渡したとき、`source * float32(scale) < target` で 1px 未満の隙間が開かない最小の倍率。
+ */
+export const ceilFloat32Scale = (target: number, source: number): number => {
+  if (source <= 0 || !Number.isFinite(target) || !Number.isFinite(source)) return 1;
+  const exact = target / source;
+  const rounded = Math.fround(exact);
+  if (!Number.isFinite(rounded) || rounded <= 0 || rounded * source >= target) return exact;
+  const buf = new ArrayBuffer(4);
+  const view = new DataView(buf);
+  view.setFloat32(0, rounded);
+  view.setUint32(0, view.getUint32(0) + 1);
+  return view.getFloat32(0);
+};
+
+/**
  * 固定レイアウトのページを、画面のピクセルにぴったり合う大きさで箱に収める (`fitViewport` の整数版)。
  *
  * 幅が小数のままだと、ページの iframe は 1 ピクセルに丸められるのに、中の body は小数の幅で
@@ -114,6 +154,9 @@ export const fitViewport = (viewport: ViewportSize, maxWidth: number, maxHeight:
  * (端の暗い漫画の見開きの真ん中に、明るい縦線が出た)。そこで幅は切り捨てた整数にして、縮小率を
  * 「幅 ÷ ビューポートの幅」で決め直す。body の幅が整数になり、ページいっぱいを覆う。高さも整数で、
  * body が足りなくならないよう切り捨てる (最大 1px、はみ出した分は隠れる)。
+ *
+ * `dpr` が 1.25 や 1.5 のような非整数のときは、見開きで中央に寄せるページの幅を
+ * `physicalPixelStep(dpr)` の倍数にそろえ、物理ピクセル境界でも継ぎ目が割れないようにする。
  *
  * `center` を渡すと、その中で中央に置いたときの余りが整数になるよう、大きさと `center` の
  * 偶奇をそろえる (余りが奇数だと、ページの端が 0.5px にかかって、同じ継ぎ目が出る)。
@@ -123,15 +166,20 @@ export const fitViewportToPixels = (
   viewport: ViewportSize,
   maxWidth: number,
   maxHeight: number,
-  center?: { width?: number; height?: number }
+  center?: { width?: number; height?: number },
+  dpr: number = 1
 ) => {
   const fit = Math.min(maxWidth / viewport.width, maxHeight / viewport.height);
-  const start = Math.max(1, Math.floor(viewport.width * fit));
+  const rawStart = Math.max(1, Math.floor(viewport.width * fit));
+  const step = physicalPixelStep(dpr);
+  const alignStep = center?.width === undefined && rawStart >= step ? step : 1;
+  const start = Math.floor(rawStart / alignStep) * alignStep;
   const evenLeftover = (container: number | undefined, size: number) =>
     container === undefined || !Number.isFinite(container) || (Math.floor(container) - size) % 2 === 0;
-  // 幅を 1px ずつ小さくして、幅も高さも余りが整数になる大きさを探す (高さは幅から決まる)
+  // 幅を alignStep ずつ小さくして、幅も高さも余りが整数になる大きさを探す (高さは幅から決まる)
   let width = start;
-  for (let candidate = start; candidate >= Math.max(1, start - 8); candidate -= 1) {
+  const minCandidate = Math.max(alignStep, start - 8);
+  for (let candidate = start; candidate >= minCandidate; candidate -= alignStep) {
     const candidateHeight = Math.max(1, Math.floor((viewport.height * candidate) / viewport.width));
     if (evenLeftover(center?.width, candidate) && evenLeftover(center?.height, candidateHeight)) {
       width = candidate;
@@ -139,7 +187,10 @@ export const fitViewportToPixels = (
     }
   }
   const scale = width / viewport.width;
-  const height = Math.max(1, Math.floor(viewport.height * scale));
+  let height = Math.max(1, Math.floor(viewport.height * scale));
+  if (!evenLeftover(center?.height, height) && height > 1) {
+    height -= 1;
+  }
   return { width, height, scale };
 };
 

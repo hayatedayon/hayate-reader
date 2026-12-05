@@ -18,6 +18,7 @@ import { MONOSPACE_STACK, resolveFontStack, resolveThemeColors, usesBundledFont 
 import { appBaseUrl, bundledFontFaces, bundledFontsIn, preloadBundledFonts } from "../theme/bundledFonts";
 import { selectionColor } from "../theme/colors";
 import { extractBookSelectors, type BookSelectors, unwrapSvgImage } from "./content";
+import { ceilFloat32Scale } from "./rendition";
 import type { FixedPageParams, WritingMode } from "./types";
 import { HIGHLIGHT_COLORS, type HighlightColor } from "./annotations";
 import { highlightName } from "./selection";
@@ -290,10 +291,19 @@ const SCROLLBAR_HIDING_CSS = `
 `;
 
 // 固定レイアウト (pre-paginated): 文書は宣言したビューポートの大きさを保ち、描く枠に
-// 合わせて全体を縮める。
-const getFixedLayoutStyles = (themeSettings: ThemeSettings, fixed: FixedPageParams): string => {
+// 合わせて全体を縮める。見開きの左ページは右端 (ノド側) を基点にして、丸め誤差が
+// 2 ページの真ん中の継ぎ目に出ないようにする。
+const getFixedLayoutStyles = (
+  themeSettings: ThemeSettings,
+  fixed: FixedPageParams,
+  side: PaneSide = "single"
+): string => {
   const colors = resolveThemeColors(themeSettings);
-  const { viewport, scale } = fixed;
+  const { viewport } = fixed;
+  const rawWidth = viewport.width * fixed.scale;
+  const targetWidth = Math.abs(rawWidth - Math.round(rawWidth)) < 1e-6 ? Math.round(rawWidth) : rawWidth;
+  const scale = ceilFloat32Scale(targetWidth, viewport.width);
+  const anchorRight = side === "left";
   return `
     * {
       box-sizing: border-box;
@@ -315,15 +325,15 @@ const getFixedLayoutStyles = (themeSettings: ThemeSettings, fixed: FixedPagePara
       height: ${viewport.height}px !important;
       overflow: hidden;
       transform: scale(${scale});
-      transform-origin: top left;
+      transform-origin: ${anchorRight ? "top right" : "top left"};
       /* 自分の <body> に writing-mode: vertical-rl を指定する本 (日本の漫画の表紙によくある)
           は、その向きが最初の包含ブロックに伝わり、body を右端から内側へ組む。上の縮小は
          transform なので、レイアウト上の body の幅は宣言したビューポートの幅のままで、
-         iframe は枠の幅しかない。body が左にはみ出して切れてしまう。左上に留めて、縮小が
-         想定する場所にページを置く。 */
+         iframe は枠の幅しかない。body が左にはみ出して切れてしまう。見開きの左ページは右上
+         (ノド側)、それ以外は左上に留めて、縮小が想定する場所にページを置く。 */
       position: absolute;
       top: 0;
-      left: 0;
+      ${anchorRight ? "right: 0;" : "left: 0;"}
     }
     #epub-content-wrapper {
       width: ${viewport.width}px;
@@ -857,7 +867,7 @@ export const buildChapterHtml = (
 ): string => {
   const { fixed, imageOnly = false, forceWritingMode = false, side = "single", paneWidth, language } = options;
   const themeStyles = fixed
-    ? getFixedLayoutStyles(themeSettings, fixed)
+    ? getFixedLayoutStyles(themeSettings, fixed, side)
     : getReflowableStyles(
         themeSettings,
         writingMode,

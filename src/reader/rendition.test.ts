@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { SpineItem } from "../types/epub";
-import { canShiftFixedSpread, fitViewport, fitViewportToPixels, getFixedSpreadRange, parseViewportMeta } from "./rendition";
+import {
+  canShiftFixedSpread,
+  ceilFloat32Scale,
+  fitViewport,
+  fitViewportToPixels,
+  getFixedSpreadRange,
+  parseViewportMeta,
+  physicalPixelStep,
+  spreadHalfWidth,
+} from "./rendition";
 
 // 引数 1 つにスパインの項目 1 つ。それぞれ渡した itemref の properties を持つ
 const spineOf = (...properties: string[][]): SpineItem[] =>
@@ -172,5 +181,36 @@ describe("fitViewportToPixels", () => {
     const fit = fitViewportToPixels(page, 0.4, 0.4);
     expect(fit.width).toBe(1);
     expect(fit.height).toBe(1);
+  });
+
+  it("aligns spread pane widths to whole physical pixels for fractional DPR", () => {
+    for (const dpr of [1, 1.25, 1.5, 1.75, 2, 2.5, 3]) {
+      const step = physicalPixelStep(dpr);
+      expect(Math.abs(step * dpr - Math.round(step * dpr))).toBeLessThan(1e-4);
+      for (const cw of [911, 1093, 1279, 1463, 1707, 1920, 2194]) {
+        const leftWidth = spreadHalfWidth(cw, dpr);
+        expect(Math.abs(leftWidth * dpr - Math.round(leftWidth * dpr))).toBeLessThan(1e-4);
+        const pageMaxWidth = Math.min(leftWidth, cw - leftWidth);
+        for (const ch of [680, 767, 847, 960, 1080]) {
+          const fit = fitViewportToPixels(page, pageMaxWidth, ch, { height: ch }, dpr);
+          expect(fit.width % step).toBe(0);
+          expect(Math.abs(fit.width * dpr - Math.round(fit.width * dpr))).toBeLessThan(1e-4);
+          expect((ch - fit.height) % 2).toBe(0);
+          expect(page.height * fit.scale).toBeGreaterThanOrEqual(fit.height);
+        }
+      }
+    }
+  });
+});
+
+describe("ceilFloat32Scale", () => {
+  it("never underflows the target width after 32-bit float rounding", () => {
+    for (const vpWidth of [1122, 1177, 1178, 1280, 1600]) {
+      for (let width = 300; width <= 960; width += 7) {
+        const scale = ceilFloat32Scale(width, vpWidth);
+        expect(Math.fround(scale) * vpWidth).toBeGreaterThanOrEqual(width);
+        expect(Math.fround(scale) * vpWidth - width).toBeLessThan(0.001);
+      }
+    }
   });
 });

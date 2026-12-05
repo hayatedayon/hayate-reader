@@ -2541,7 +2541,17 @@ describe("fixed-layout pages on whole pixels", () => {
     .map((f) => {
       const r = f.getBoundingClientRect();
       const b = f.contentDocument.body.getBoundingClientRect();
-      return { left: r.left, right: r.right, width: r.width, height: r.height, top: r.top, bodyWidth: b.width, bodyHeight: b.height };
+      return {
+        left: r.left,
+        right: r.right,
+        width: r.width,
+        height: r.height,
+        top: r.top,
+        bodyLeft: b.left,
+        bodyRight: b.right,
+        bodyWidth: b.width,
+        bodyHeight: b.height,
+      };
     })
     .sort((a, b) => a.left - b.left)`;
 
@@ -2567,11 +2577,16 @@ describe("fixed-layout pages on whole pixels", () => {
       expect(Number.isInteger(pane.height)).toBe(true);
       expect(Number.isInteger(pane.left)).toBe(true);
       expect(Number.isInteger(pane.top)).toBe(true);
-      // body の縮小後の幅が、iframe の幅をちょうど覆う
+      // body の縮小後の幅が、iframe の幅をちょうど覆う (float32 丸めで 1px 未満すら欠けない)
+      expect(pane.bodyWidth).toBeGreaterThanOrEqual(pane.width - 1e-4);
       expect(Math.abs(pane.bodyWidth - pane.width)).toBeLessThan(0.01);
       expect(pane.bodyHeight).toBeGreaterThanOrEqual(pane.height - 0.01);
     }
+    expect(left.width).toBe(right.width);
     expect(left.right).toBe(right.left);
+    // 左ページは右端 (ノド側)、右ページは左端 (ノド側) にすき間なく接する
+    expect(Math.abs(left.bodyRight - left.width)).toBeLessThan(1e-3);
+    expect(Math.abs(right.bodyLeft)).toBeLessThan(1e-3);
   });
 
   test("a single page is whole pixels too, wherever it is centred", async () => {
@@ -2776,7 +2791,9 @@ describe("comic in a zip", () => {
     await openDisplay();
     expect(await page.evaluate(`document.querySelector('${rtl}').getAttribute('aria-pressed')`)).toBe("true");
     await closePanels();
+    await page.evaluate(REMEMBER_BOOK_FRAMES);
     await press(page, "d", { selector: "body" });
+    await waitForBookView(page, { afterOpen: true });
     await waitFor(page, `${titles}.join() === '${before}'`);
     expect(await turn("ArrowRight")).toBe(before + 1);
     await savedBookSettings((books) => Object.values(books).some((book) => book.reversePageDirection));
