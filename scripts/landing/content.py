@@ -16,6 +16,7 @@ APP = {
     # 「製品の画面で語る」骨組み (build.py)。差し色は青 (文字とのコントラスト比は明暗とも 4.5:1 以上。ボタンの地と文字も)
     "layout": "showcase",
     "key": "reader",
+    "wordmark_accent": "#3b7bff",
     "accent": {"light": {"accent": "#1f4fd6", "btn_bg": "#1f4fd6", "btn_ink": "#ffffff"},  # アイコンの暗い面の青。和紙の地・帯・カードの上で 5.3:1 以上、白い文字は 6.7:1
                "dark": {"accent": "#5f93ff", "btn_bg": "#5f93ff", "btn_ink": "#0b1020"}},  # アイコンの明るい面 #3b7bff より少し明るい。墨の地・帯・カードの上で 5.3:1 以上
     "series": [
@@ -280,7 +281,7 @@ def main_showcase(lang: str, imgs: dict) -> str:
     def shot(key: str, caption: str = "") -> str:
         return figure(imgs[key], caption, "", lazy=True)
 
-    hero = (f'<section class="band hero-band"><div class="wrap"><p class="eyebrow"><img src="{{base}}assets/series-reader.svg" width="112" height="112" alt="">{t["name"]}</p>'
+    hero = (f'<section class="band hero-band"><div class="wrap"><p class="eyebrow"><img src="{{base}}assets/series-reader.svg" width="112" height="112" alt=""><span>Hayate <span class="wordmark-accent">Reader</span></span></p>'
             f'<h1>{ph_html(t["headline"])}</h1><p class="sub kind">{ph(t["kind"])}</p>{download_buttons(lang)}'
             f'{figure(imgs[APP["text"][lang]["hero"]], "", "hero-shot", lazy=False)}</div></section>')
 

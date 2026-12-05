@@ -15,6 +15,7 @@ const navigation = (extra: Partial<ReaderNavigation> = {}): ReaderNavigation => 
   openNote: vi.fn(),
   openHelp: vi.fn(),
   toggleWritingMode: vi.fn(),
+  togglePageDirection: vi.fn(),
   toggleFixedSpreadShift: vi.fn(),
   toggleFixedView: vi.fn(),
   ...extra,
@@ -25,6 +26,15 @@ const press = (key: string, init: KeyboardEventInit = {}) => {
   document.body.dispatchEvent(event);
   return event;
 };
+
+it("switches page direction once per key press and leaves modified shortcuts alone", () => {
+  const nav = navigation();
+  renderHook(() => useKeyboardNavigation(true, "rtl", 10, nav));
+  press("d");
+  press("d", { repeat: true });
+  press("d", { ctrlKey: true });
+  expect(nav.togglePageDirection).toHaveBeenCalledTimes(1);
+});
 
 describe("keys on a zoomed page", () => {
   it("lets the page move first, and turns the page only when it cannot", () => {

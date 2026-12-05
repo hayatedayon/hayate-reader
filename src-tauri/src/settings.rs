@@ -34,7 +34,8 @@ const BOOK_SETTINGS_FILE: &str = "book-settings.json";
 
 /// 形を変えたら (欄を足すだけでも) 上げる。これより新しい版のファイルは、このビルドは読まず、
 /// 書き直さない
-const FORMAT_VERSION: u32 = 1;
+const SETTINGS_VERSION: u32 = 1;
+const BOOK_SETTINGS_VERSION: u32 = 2;
 
 /// `settings.json` の大きさの上限。名前を付けた設定 20 件と自作のテーマ 20 件でも数 KB
 const MAX_SETTINGS_BYTES: u64 = 1024 * 1024;
@@ -52,6 +53,7 @@ const SECTIONS: [&str; 4] = ["display", "language", "pace", "presets"];
 struct Stored<T> {
     file: PathBuf,
     max_bytes: u64,
+    known_version: u32,
     data: T,
     /// 書き直す前に、ディスクにあるファイルを確かめ終えた (読めた・無かった・壊れていたので脇へ
     /// 移した)。起動時に読めなかったもの (新しい版・壊れている・今は読めない) は、書く前に
@@ -60,11 +62,12 @@ struct Stored<T> {
 }
 
 impl<T: DeserializeOwned + Default + Serialize> Stored<T> {
-    fn load(file: PathBuf, max_bytes: u64) -> Self {
-        match shared_file::read_versioned::<T>(&file, max_bytes, FORMAT_VERSION) {
+    fn load(file: PathBuf, max_bytes: u64, known_version: u32) -> Self {
+        match shared_file::read_versioned::<T>(&file, max_bytes, known_version) {
             Ok(data) => Self {
                 file,
                 max_bytes,
+                known_version,
                 data,
                 checked: true,
             },
@@ -77,6 +80,7 @@ impl<T: DeserializeOwned + Default + Serialize> Stored<T> {
                 Self {
                     file,
                     max_bytes,
+                    known_version,
                     data: T::default(),
                     checked: false,
                 }
@@ -91,7 +95,7 @@ impl<T: DeserializeOwned + Default + Serialize> Stored<T> {
             shared_file::read_versioned_for_update::<T>(
                 &self.file,
                 self.max_bytes,
-                FORMAT_VERSION,
+                self.known_version,
             )?;
             self.checked = true;
         }
@@ -143,7 +147,7 @@ struct SettingsFile {
 impl Default for SettingsFile {
     fn default() -> Self {
         Self {
-            version: FORMAT_VERSION,
+            version: SETTINGS_VERSION,
             sections: Map::new(),
         }
     }
@@ -160,7 +164,8 @@ impl Settings {
 
     fn open_with_limit(dir: Option<&Path>, max_bytes: u64) -> Self {
         Self(dir.map(|dir| {
-            let mut stored = Stored::<SettingsFile>::load(dir.join(SETTINGS_FILE), max_bytes);
+            let mut stored =
+                Stored::<SettingsFile>::load(dir.join(SETTINGS_FILE), max_bytes, SETTINGS_VERSION);
             // 知らない欄は持たない (手で編集したファイルや、版を上げずに足した欄)
             stored
                 .data
@@ -233,11 +238,17 @@ struct BookEntry {
     /// 窓に収める (既定) なら無い。読むときは値を見る (知らない値は、無いものとして扱う)
     #[serde(skip_serializing_if = "Option::is_none")]
     fixed_view: Option<String>,
+    /// 画像の ZIP・CBZ を本自身の指定と逆の方向にめくる。
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    reverse_page_direction: bool,
 }
 
 impl BookEntry {
     fn is_empty(&self) -> bool {
-        self.writing_mode.is_none() && !self.spread_shift && self.fixed_view.is_none()
+        self.writing_mode.is_none()
+            && !self.spread_shift
+            && self.fixed_view.is_none()
+            && !self.reverse_page_direction
     }
 }
 
@@ -252,7 +263,7 @@ struct BookSettingsFile {
 impl Default for BookSettingsFile {
     fn default() -> Self {
         Self {
-            version: FORMAT_VERSION,
+            version: BOOK_SETTINGS_VERSION,
             books: BTreeMap::new(),
         }
     }
@@ -265,6 +276,7 @@ pub struct BookSettingsView {
     pub writing_mode: Option<String>,
     pub spread_shift: bool,
     pub fixed_view: Option<String>,
+    pub reverse_page_direction: bool,
 }
 
 const WRITING_MODES: [&str; 2] = ["vertical", "horizontal"];
@@ -298,7 +310,9 @@ impl BookSettings {
     fn with<R>(&self, f: impl FnOnce(&mut Stored<BookSettingsFile>) -> R) -> Option<R> {
         let file = self.file.as_ref()?;
         let mut guard = lock(&self.stored);
-        let stored = guard.get_or_insert_with(|| Stored::load(file.clone(), self.max_bytes));
+        let stored = guard.get_or_insert_with(|| {
+            Stored::load(file.clone(), self.max_bytes, BOOK_SETTINGS_VERSION)
+        });
         Some(f(stored))
     }
 
@@ -319,6 +333,7 @@ impl BookSettings {
                         .fixed_view
                         .clone()
                         .filter(|view| FIXED_VIEWS.contains(&view.as_str())),
+                    reverse_page_direction: entry.reverse_page_direction,
                 })
                 .unwrap_or_default()
         })
@@ -339,6 +354,10 @@ impl BookSettings {
     /// コミックなどの見開きをずらしたかを覚える。
     pub fn set_spread_shift(&self, book: &str, shifted: bool) -> CommandResult<()> {
         self.update(book, |entry| entry.spread_shift = shifted)
+    }
+
+    pub fn set_reverse_page_direction(&self, book: &str, reversed: bool) -> CommandResult<()> {
+        self.update(book, |entry| entry.reverse_page_direction = reversed)
     }
 
     /// コミックなどの固定レイアウトの表示を覚える。`None` なら窓に収める (忘れる)。
@@ -376,6 +395,8 @@ impl BookSettings {
                 };
             };
             put(stored, (!entry.is_empty()).then_some(entry));
+            let previous_version =
+                std::mem::replace(&mut stored.data.version, BOOK_SETTINGS_VERSION);
             // 失敗したら元に戻す。メモリはいつも、ディスクにあるものと同じ
             let result = serde_json::to_vec(&stored.data)
                 .map_err(|err| UserError::with_detail("settingsNotSaved", err))
@@ -391,6 +412,7 @@ impl BookSettings {
                 });
             if result.is_err() {
                 put(stored, previous);
+                stored.data.version = previous_version;
             }
             result
         })
@@ -436,7 +458,7 @@ mod tests {
             .unwrap();
         let file = dir.path().join(SETTINGS_FILE);
         let written: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
-        assert_eq!(written["version"], json!(FORMAT_VERSION));
+        assert_eq!(written["version"], json!(SETTINGS_VERSION));
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -592,7 +614,7 @@ mod tests {
             BookSettingsView {
                 writing_mode: Some("horizontal".into()),
                 spread_shift: true,
-                fixed_view: None
+                ..Default::default()
             }
         );
         assert_eq!(
@@ -651,6 +673,62 @@ mod tests {
     }
 
     #[test]
+    fn book_settings_v1_migrate_only_on_a_successful_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(BOOK_SETTINGS_FILE);
+        let v1 = br#"{"version":1,"books":{"v1:a":{"writingMode":"vertical","spreadShift":true,"fixedView":"width"}}}"#;
+        fs::write(&file, v1).unwrap();
+        let books = BookSettings::with_limit(Some(dir.path()), v1.len() as u64);
+        assert!(!books.get("v1:a").reverse_page_direction);
+        books.set_reverse_page_direction("v1:a", false).unwrap();
+        assert_eq!(fs::read(&file).unwrap(), v1);
+        assert_eq!(
+            books
+                .set_reverse_page_direction("v1:a", true)
+                .unwrap_err()
+                .code,
+            "bookSettingsFull"
+        );
+        assert!(!books.get("v1:a").reverse_page_direction);
+        assert_eq!(fs::read(&file).unwrap(), v1);
+
+        let books = BookSettings::new(Some(dir.path()));
+        books.set_reverse_page_direction("v1:b", true).unwrap();
+        let migrated = fs::read(&file).unwrap();
+        let value: Value = serde_json::from_slice(&migrated).unwrap();
+        assert_eq!(value["version"], json!(2));
+        let books = BookSettings::new(Some(dir.path()));
+        assert_eq!(books.get("v1:a").writing_mode.as_deref(), Some("vertical"));
+        assert!(books.get("v1:a").spread_shift);
+        assert_eq!(books.get("v1:a").fixed_view.as_deref(), Some("width"));
+        assert!(books.get("v1:b").reverse_page_direction);
+        let error = shared_file::read_versioned_for_update::<BookSettingsFile>(
+            &file,
+            MAX_BOOK_SETTINGS_BYTES,
+            1,
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
+        assert_eq!(fs::read(&file).unwrap(), migrated);
+    }
+
+    #[test]
+    fn a_reversed_page_direction_is_remembered_only_for_that_book() {
+        let dir = tempfile::tempdir().unwrap();
+        let books = BookSettings::new(Some(dir.path()));
+        books.set_reverse_page_direction("v1:a", true).unwrap();
+        let read = BookSettings::new(Some(dir.path()));
+        assert!(read.get("v1:a").reverse_page_direction);
+        assert!(!read.get("v1:b").reverse_page_direction);
+
+        read.set_reverse_page_direction("v1:a", false).unwrap();
+        assert_eq!(read.get("v1:a"), BookSettingsView::default());
+        assert!(!fs::read_to_string(dir.path().join(BOOK_SETTINGS_FILE))
+            .unwrap()
+            .contains("v1:a"));
+    }
+
+    #[test]
     fn book_settings_do_not_drop_old_books_however_many_there_are() {
         let dir = tempfile::tempdir().unwrap();
         let books = BookSettings::new(Some(dir.path()));
@@ -658,7 +736,11 @@ mod tests {
         {
             let mut guard = lock(&books.stored);
             let stored = guard.get_or_insert_with(|| {
-                Stored::load(dir.path().join(BOOK_SETTINGS_FILE), books.max_bytes)
+                Stored::load(
+                    dir.path().join(BOOK_SETTINGS_FILE),
+                    books.max_bytes,
+                    BOOK_SETTINGS_VERSION,
+                )
             });
             for n in 0..20_000 {
                 stored.data.books.insert(
@@ -666,7 +748,7 @@ mod tests {
                     BookEntry {
                         writing_mode: Some("horizontal".into()),
                         spread_shift: n % 2 == 0,
-                        fixed_view: None,
+                        ..Default::default()
                     },
                 );
             }
@@ -783,7 +865,7 @@ mod tests {
             BookSettingsView {
                 writing_mode: None,
                 spread_shift: true,
-                fixed_view: None
+                ..Default::default()
             }
         );
         assert!(books.set_writing_mode("v1:a", Some("diagonal")).is_err());

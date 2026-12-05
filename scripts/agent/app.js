@@ -25,7 +25,7 @@ import { parseArgs } from "node:util";
 
 import { FIXTURE_BOOKS, SHARED_DIR, createBookFixtures } from "./fixtures.js";
 import { connect, trace } from "./inspector.js";
-import { click, clickAt, fill, outline, press, waitFor, watchConsole } from "./page.js";
+import { click, clickAt, fill, outline, press, waitFor, waitForBookView, watchConsole } from "./page.js";
 
 export const ROOT = path.resolve(import.meta.dirname, "..", "..");
 /** 動作確認のデータは、指定があれば既存の .agent-run と別の場所に置く。 */
@@ -182,18 +182,7 @@ export async function startApp(options = {}) {
   readySession = { port, session };
 
   if (options.book) {
-    // `.epub-content-visible` は本を読み込んだだけで、最初のビューはまだ隠れている (文書が組み終わる
-    // のを待つ。ウィンドウを最初に描くまでアニメーションフレームが届かない環境では、起動の直後に
-    // 0.5 秒から数秒かかる)。この間に撮ったスクリーンショットは、本文が空の画面になる。ビューが
-    // 見える (または縦スクロールの枠ができる) まで待つ
-    await waitFor(
-      session,
-      `document.querySelector(".error-message") !== null
-        || document.querySelector(".epub-content .scroll-view") !== null
-        || [...document.querySelectorAll(".epub-content [data-chapter-view]")]
-          .some((row) => getComputedStyle(row).visibility !== "hidden")`,
-      { timeoutMs: 60_000 },
-    );
+    await waitForBookView(session, { allowError: true, timeoutMs: 60_000 });
   }
   return readState();
 }

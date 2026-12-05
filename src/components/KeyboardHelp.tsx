@@ -79,9 +79,11 @@ export function KeyboardHelp({ onClose }: KeyboardHelpProps) {
       m.help.other,
       [
         [[["v"]], m.help.writingMode],
+        [[["d"]], m.help.pageDirection],
         [[["s"]], m.help.fixedSpreadShift],
         [[["w"]], m.help.fixedView],
         [[["?"]], m.help.help],
+        [[["F11"]], m.help.fullscreen],
         [[["Esc"]], m.help.close],
       ],
       `${m.help.fullscreenHint} ${m.help.selectHint}`,

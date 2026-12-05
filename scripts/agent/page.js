@@ -203,6 +203,39 @@ export async function waitFor(session, expression, { timeoutMs = 10_000, interva
   }
 }
 
+/** 現在の見開きか、縦に続けて読む表示のページ。差し替え中の古い見開きは含めない。 */
+export const READING_FRAMES = `[...document.querySelectorAll(
+  '.epub-content [data-active-chapter-view] iframe, .epub-content .scroll-page iframe'
+)]`;
+
+/** iframe が作られた直後の about:blank も complete を返すので、章の文書かどうかも確かめる。 */
+export const CHAPTER_LOADED = `(frame) => {
+  const doc = frame?.contentDocument;
+  return !!doc?.body && doc.readyState === 'complete' && doc.URL === frame.src;
+}`;
+
+export const REMEMBER_BOOK_FRAMES = "window.e2eFramesBefore = new WeakSet(document.querySelectorAll('.epub-content iframe'))";
+
+/** 表示中のページに、実際の章の文書が揃うまで待つ。afterOpen を使うときは先に枠を覚えておく。 */
+export function waitForBookView(session, { title, afterOpen = false, minTextLength = 0, allowError = false, timeoutMs = 30_000 } = {}) {
+  return waitFor(session, `(() => {
+    if (${allowError} && document.querySelector('.error-message')) return true;
+    if (!document.querySelector('.epub-content-visible')) return false;
+    if (${title === undefined ? "false" : `document.querySelector('.book-title')?.textContent !== ${JSON.stringify(title)}`}) return false;
+    const scroll = document.querySelector('.epub-content .scroll-view')?.getBoundingClientRect();
+    const frames = ${READING_FRAMES}.filter((frame) => {
+      const rect = frame.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0 && getComputedStyle(frame).visibility === 'visible'
+        && (!scroll || (rect.bottom > scroll.top && rect.top < scroll.bottom));
+    });
+    const ready = (frame) => (${CHAPTER_LOADED})(frame)
+      && (!${afterOpen} || !window.e2eFramesBefore?.has(frame));
+    if (frames.length === 0 || !(scroll ? frames.some(ready) : frames.every(ready))) return false;
+    return ${minTextLength} === 0 || frames.filter(ready)
+      .some((frame) => frame.contentDocument.body.innerText.trim().length >= ${minTextLength});
+  })()`, { timeoutMs });
+}
+
 /**
  * 画面の見出しと操作できるもの。それぞれのセレクタ付き。スクリーンショット無しで、何を
  * クリックできるかを知る方法。

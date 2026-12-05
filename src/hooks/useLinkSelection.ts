@@ -55,7 +55,7 @@ export function useLinkSelection(options: {
 
   // Enter で開いたときの選び。窓やメニューを閉じたあと戻るために覚えておく
   const resumeRef = useRef<(LinkSelection & { pageKey: string }) | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     resumeRef.current = null;
   }, [options.pageKey]);
 

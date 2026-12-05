@@ -519,7 +519,8 @@ export function useEpub(
     prerenderNeighbours: (view) => prerenderNeighbours(view),
   });
 
-  const { setWritingMode, toggleFixedSpreadShift, setFixedView, toggleFixedView } = useRelayout(relayoutCtxRef, settings, pageCounts);
+  const { setWritingMode, setPageDirection, toggleFixedSpreadShift, setFixedView, toggleFixedView } =
+    useRelayout(relayoutCtxRef, containerRef, settings, pageCounts);
 
   // ---- 本を開く・閉じる ----
 
@@ -697,6 +698,7 @@ export function useEpub(
     isPageCountComplete: position.isPageCountComplete,
     loadBook,
     setWritingMode,
+    setPageDirection,
     toggleFixedSpreadShift,
     setFixedView,
     toggleFixedView,

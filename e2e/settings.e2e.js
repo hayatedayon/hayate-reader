@@ -10,7 +10,7 @@ import {
   startApp,
   stopApp,
 } from "../scripts/agent/app.js";
-import { click, fill, waitFor } from "../scripts/agent/page.js";
+import { click, fill, waitFor, waitForBookView } from "../scripts/agent/page.js";
 
 let page;
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -67,13 +67,13 @@ async function killAndRestart(options = {}) {
   await closing;
   await startApp({ keepData: true, ...options });
   page = await connectApp();
-  await waitFor(page, `document.querySelector('.app') !== null`);
+  if (options.book) await waitForBookView(page, { minTextLength: 51 });
 }
 
 beforeAll(async () => {
   await startApp({ fixture: true, book: "horizontal" });
   page = await connectApp();
-  await waitFor(page, `document.querySelector('.epub-content-visible') !== null`);
+  await waitForBookView(page, { minTextLength: 51 });
 }, 20 * 60_000);
 afterAll(async () => {
   await page?.close().catch(() => {});
@@ -114,7 +114,6 @@ describe("the settings of this computer survive a forced exit", () => {
     await waitFor(page, `document.querySelector('.viewer-container.vertical') !== null`);
     await waitForBookSettings((books) => Object.values(books).some((book) => book.writingMode === "vertical"));
     await killAndRestart({ book: "horizontal" });
-    await waitFor(page, `document.querySelector('.epub-content-visible') !== null`);
     // 横書きの見本の本を縦書きにして覚えていたので、開き直しても縦書き
     expect(await page.evaluate(`document.querySelector('.viewer-container.vertical') !== null`)).toBe(true);
     const books = readJson(BOOK_SETTINGS_FILE).books;
@@ -153,7 +152,7 @@ describe("the settings of the books do not run out", () => {
 
     await startApp({ keepData: true, book: "horizontal" });
     page = await connectApp();
-    await waitFor(page, `document.querySelector('.epub-content-visible') !== null`);
+    await waitForBookView(page, { minTextLength: 51 });
     expect(await page.evaluate(`document.querySelector('.viewer-container.vertical') !== null`)).toBe(true);
 
     // 1 冊の選択を変えても、ほかの 1 万 9,999 冊は残る
@@ -204,12 +203,13 @@ describe("displays saved under a name", () => {
     await saveCurrentAs("Novel");
     expect(await presetNames()).toEqual(["Technical", "Novel"]);
     expect(await activeName()).toContain("Novel");
+    // ファイルにまだ技術書の値が残っていると、切り替え後の待機が古い書き込みで終わる。
+    await savedDisplayWhere((d) => d.fontFamily === "ud-mincho" && d.spreadMode === "auto" && d.fontSize === 18);
 
     // 1 回押して技術書に切り替える。書体・大きさ・1 ページがまとめて変わる
     await click(page, `${PANEL} .preset-row:nth-child(1) .preset-option`);
     await waitFor(page, `document.querySelector('${PANEL} .preset-row:nth-child(1) .preset-option.active') !== null`);
-    const display = (await savedDisplayWhere((d) => d.fontFamily === "ud-gothic" && d.spreadMode === "none"));
-    expect(display.fontSize).toBe(22);
+    const display = await savedDisplayWhere((d) => d.fontFamily === "ud-gothic" && d.spreadMode === "none" && d.fontSize === 22);
     // テーマは変わらない (含めない)
     expect(display.theme).toBeDefined();
 
@@ -217,7 +217,7 @@ describe("displays saved under a name", () => {
     // (変えて 20〜55ms 後からの強制終了で残ることは、上の試験が確かめている)
     const deadline = Date.now() + 10_000;
     while (savedPresets().length !== 2 && Date.now() < deadline) await pause(50);
-    await pause(100);
+    expect(savedPresets().map((p) => p.name)).toEqual(["Technical", "Novel"]);
     await killAndRestart({ book: "horizontal" });
     await openDisplay();
     expect(await presetNames()).toEqual(["Technical", "Novel"]);
@@ -227,6 +227,9 @@ describe("displays saved under a name", () => {
 
   test("a saved look is overwritten, renamed and deleted after a confirmation", async () => {
     await openDisplay();
+    // 前の試験の起動後の表示に頼らず、上書きに使う技術書の設定を選ぶ。
+    await click(page, `${PANEL} .preset-row:nth-child(1) .preset-option`);
+    await waitFor(page, `document.querySelector('${PANEL} .preset-row:nth-child(1) .preset-option.active') !== null`);
     // 小説を、いまの表示 (技術書) で上書きする
     await click(page, `${PANEL} .preset-row:nth-child(2) .preset-actions .text-button:nth-child(1)`);
     const deadline0 = Date.now() + 10_000;

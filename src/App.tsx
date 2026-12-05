@@ -11,7 +11,7 @@
 //   hooks/useNextVolume.ts        最後のページでの次の巻
 //   hooks/useNotice.ts            ページの上の短い知らせ
 //   hooks/useOpenLink.ts          本文のリンクをたどる (リンクを押したときと、マーカーのメニューの項目から)
-//   hooks/useEscape.ts            Esc でパネルを閉じる
+//   hooks/useEscape.ts            Esc でパネルを閉じるか、フルスクリーンを解除する
 //   hooks/useChromeIdle.ts        読んでいる間はツールバーのボタンを隠す
 
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
@@ -97,7 +97,7 @@ function App() {
   const closeLicenses = useCallback(() => setIsLicensesOpen(false), []);
   const openLicenses = useCallback(() => setIsLicensesOpen(true), []);
 
-  const { isFullscreen, toggleFullscreen } = useFullscreen();
+  const { isFullscreen, toggleFullscreen, exitFullscreen } = useFullscreen();
   const { m, language } = useI18n();
   const { notice, show: showNotice, dismiss: dismissNotice } = useNotice();
 
@@ -134,6 +134,8 @@ function App() {
     pageDirection,
     layout,
     setWritingMode,
+    canChangePageDirection,
+    setPageDirection,
     canShiftFixedSpread,
     fixedSpreadActive,
     fixedSpreadShifted,
@@ -252,7 +254,7 @@ function App() {
    * 選んだ文字か、クリックしたマーカーのそばのメニュー。開いたページのもので、
    * ページをめくると消える
    */
-  const pageKey = `${bookPath}:${currentChapterIndex}:${currentPageInChapter}`;
+  const pageKey = `${bookPath}:${currentChapterIndex}:${currentPageInChapter}:${isFullscreen}`;
   const [menu, setMenu] = useState<{
     rect: DOMRect;
     page: string;
@@ -290,6 +292,18 @@ function App() {
   const [footnote, setFootnote] = useState<{ rect: DOMRect; page: string; note: Footnote | null } | null>(null);
   const footnoteOpen = !!footnote && footnote.page === pageKey;
   const footnoteSeqRef = useRef(0);
+  const [popupFullscreen, setPopupFullscreen] = useState(isFullscreen);
+  if (popupFullscreen !== isFullscreen) {
+    setPopupFullscreen(isFullscreen);
+    setMenu(null);
+    setFootnote(null);
+  }
+  // 全画面を切り替えると、ページ番号が同じでも選択範囲の座標が動く。
+  useLayoutEffect(() => {
+    footnoteSeqRef.current += 1;
+    dropSelection();
+  }, [isFullscreen, dropSelection]);
+
   const closeFootnote = useCallback(() => {
     footnoteSeqRef.current += 1;
     setFootnote(null);
@@ -384,6 +398,9 @@ function App() {
   const toggleWritingMode = useCallback(() => {
     if (canChangeWritingMode) setWritingMode(writingMode === "vertical" ? "horizontal" : "vertical");
   }, [canChangeWritingMode, setWritingMode, writingMode]);
+  const togglePageDirection = useCallback(() => {
+    setPageDirection(pageDirection === "rtl" ? "ltr" : "rtl");
+  }, [pageDirection, setPageDirection]);
 
   const anyPanelOpen = isTocOpen || isSettingsOpen || isDisplayOpen;
   // キーボードでページのリンクと注の番号を選ぶ (f。開くのはクリックと同じ処理)
@@ -419,6 +436,7 @@ function App() {
     openNote,
     openHelp,
     toggleWritingMode,
+    togglePageDirection,
     toggleFixedSpreadShift,
     toggleFixedView,
     zoom: pageZoom.zoom,
@@ -455,11 +473,15 @@ function App() {
     setIsDisplayOpen(false);
     setIsSettingsOpen((prev) => !prev);
   }, []);
-  // 窓・メニュー・拡大表示は自分で Esc を受けるので、ここはパネルだけ
-  useEscape(anyPanelOpen && !zoomedImage, () => {
-    setIsTocOpen(false);
-    setIsSettingsOpen(false);
-    setIsDisplayOpen(false);
+  // 窓・メニュー・拡大表示は自分で Esc を受ける。パネルが無ければ全画面を解除する。
+  useEscape((anyPanelOpen || isFullscreen) && !zoomedImage, () => {
+    if (anyPanelOpen) {
+      setIsTocOpen(false);
+      setIsSettingsOpen(false);
+      setIsDisplayOpen(false);
+    } else {
+      void exitFullscreen();
+    }
   });
 
   const chrome = useChromeIdle(
@@ -470,7 +492,7 @@ function App() {
   useIframeTitles(containerRef, chapterLabel || m.viewer.bookText);
 
   return (
-    <div className={`app ${isDragging ? "dragging" : ""} ${linkSelection.selection ? "link-selecting" : ""}`}>
+    <div className={`app${isDragging ? " dragging" : ""}${linkSelection.selection ? " link-selecting" : ""}${isFullscreen && hasBook ? " fullscreen-reading" : ""}`}>
       <Toolbar
         title={title}
         author={authorLine}
@@ -535,6 +557,7 @@ function App() {
         canChangeWritingMode={hasBook && canChangeWritingMode}
         writingMode={writingMode}
         onWritingModeChange={setWritingMode}
+        imagePageDirection={hasBook && canChangePageDirection ? { value: pageDirection, onChange: setPageDirection } : undefined}
         onSpreadModeChange={setSpreadMode}
         fixedSpreadShifted={settings.spreadMode === "auto" && fixedSpreadActive && canShiftFixedSpread
           ? fixedSpreadShifted : null}

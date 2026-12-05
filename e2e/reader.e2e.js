@@ -36,7 +36,10 @@ import {
 import { FIXTURE_BOOKS, SHARED_DIR, sharedRecords } from "../scripts/agent/fixtures.js";
 import { epub, png, zip } from "../scripts/agent/formats.js";
 import { trace } from "../scripts/agent/inspector.js";
-import { click, clickAt, fill, press, waitFor, watchConsole } from "../scripts/agent/page.js";
+import {
+  CHAPTER_LOADED, READING_FRAMES, REMEMBER_BOOK_FRAMES,
+  click, clickAt, fill, press, waitFor, waitForBookView, watchConsole,
+} from "../scripts/agent/page.js";
 
 /** @type {import('../scripts/agent/inspector.js').Session} */
 let page;
@@ -59,8 +62,8 @@ const totalPages = async () => Number((await page.evaluate(PAGE_LABELS)).total.r
 const PAGES_COUNTED = `/^\\d+$/.test(${PAGE_LABELS}.total)`;
 
 /** 画面の章の本文 (隠れていない iframe) */
-const VISIBLE_TEXT = `[...document.querySelectorAll('.epub-content iframe')]
-  .filter((f) => getComputedStyle(f).visibility !== 'hidden')
+const VISIBLE_TEXT = `${READING_FRAMES}
+  .filter(${CHAPTER_LOADED})
   .map((f) => f.contentDocument?.body?.innerText ?? '')
   .join('\\n')`;
 
@@ -68,22 +71,87 @@ const TOC_BUTTON = "header.toolbar .toolbar-left > button:nth-child(2)";
 /** 画像はアプリの book-resource プロトコルから来る (resources.rs) */
 const RESOURCE_URL = /^(book-resource:\/\/localhost|http:\/\/book-resource\.localhost)\//;
 /** 画面の章の画像。それぞれの出どころと、読み込めたか */
-const VISIBLE_IMAGES = `[...document.querySelectorAll('.epub-content iframe')]
-  .filter((f) => getComputedStyle(f).visibility !== 'hidden')
+const VISIBLE_IMAGES = `${READING_FRAMES}
+  .filter(${CHAPTER_LOADED})
   .flatMap((f) => [...(f.contentDocument?.images ?? [])])
   .map((img) => ({ src: img.getAttribute('src'), loaded: img.complete && img.naturalWidth > 0 }))`;
+const IMAGES_LOADED = `((images) => images.length > 0 && images.every((image) => image.loaded))(${VISIBLE_IMAGES})`;
 const SPREAD_BUTTON = ".display-panel.open .spread-mode-switcher .mode-button:nth-child(2)";
 const SETTINGS_BUTTON = "header.toolbar .settings-button";
 /** 「表示」のパネル (テーマ・文字・縦書きと横書き・見開き) を開くボタン */
 const DISPLAY_BUTTON = "header.toolbar .display-button";
 /** 見えている章の文書について、そのウィンドウから求めたもの */
 const inVisibleFrame = (expression) => `(() => {
-  const frame = [...document.querySelectorAll('.epub-content iframe')]
-    .find((f) => getComputedStyle(f).visibility !== 'hidden');
+  const frame = ${READING_FRAMES}.find(${CHAPTER_LOADED});
+  if (!frame) return false;
   const doc = frame.contentDocument;
   const win = frame.contentWindow;
   return ${expression};
 })()`;
+
+/** 表示中のページで、実際に本文の要素に当たる点 (ウィンドウの座標)。 */
+const pointInReadingPage = (selector, charIndex, fraction = 0.5) => `(() => {
+  for (const frame of ${READING_FRAMES}.filter(${CHAPTER_LOADED})) {
+    const doc = frame.contentDocument;
+    const target = doc.querySelector(${js(selector)});
+    if (!target) continue;
+    const box = frame.getBoundingClientRect();
+    const index = ${js(charIndex ?? null)};
+    let rects = target.getClientRects();
+    const vertical = frame.contentWindow.getComputedStyle(target).writingMode.startsWith('vertical');
+    if (index !== null) {
+      const range = doc.createRange();
+      range.setStart(target.firstChild, index);
+      range.setEnd(target.firstChild, index + 1);
+      rects = range.getClientRects();
+    }
+    for (const rect of rects) {
+      const left = Math.max(0, rect.left);
+      const right = Math.min(frame.clientWidth, rect.right);
+      const top = Math.max(0, rect.top);
+      const bottom = Math.min(frame.clientHeight, rect.bottom);
+      if (right <= left || bottom <= top) continue;
+      // 段をまたぐリンクや画像は、箱の一部だけがページに出ることがある。
+      const fractions = index === null ? [0.5, 0.2, 0.8] : [${fraction}];
+      for (const along of fractions) {
+        for (const across of index === null ? fractions : [0.5]) {
+          const x = left + (right - left) * (vertical ? across : along);
+          const y = top + (bottom - top) * (vertical ? along : across);
+          if (!target.contains(doc.elementFromPoint(x, y))) continue;
+          const point = { x: box.left + x, y: box.top + y };
+          if (document.elementFromPoint(point.x, point.y)?.closest('.nav-zone')) return point;
+        }
+      }
+    }
+  }
+  return null;
+})()`;
+
+async function clickReadingElement(selector) {
+  const point = await waitFor(page, pointInReadingPage(selector));
+  await clickAt(page, point.x, point.y);
+}
+
+/** 挿絵のある章をめくり、挿絵を押せるページと点を探す。 */
+async function findIllustrationPoint(selector, naturalWidth, nextKey) {
+  const loaded = inVisibleFrame(`doc.querySelector(${js(selector)})?.naturalWidth === ${naturalWidth}`);
+  const transform = inVisibleFrame(`doc.getElementById('epub-content-wrapper').style.transform`);
+  const imagePoint = pointInReadingPage(selector);
+  await waitFor(page, loaded);
+  await waitFor(page, `[...document.querySelectorAll('.sidebar-overlay, .display-overlay')]
+    .every((overlay) => getComputedStyle(overlay).visibility === 'hidden')`);
+
+  let point = await page.evaluate(imagePoint);
+  for (let turns = 0; !point && turns < 5; turns++) {
+    // 本全体のページ番号はバックグラウンドで再計算される。章の実際のページが変わるまで待つ。
+    const before = await page.evaluate(transform);
+    await press(page, nextKey, { selector: "body" });
+    await waitFor(page, `${loaded} && ${transform} !== ${js(before)}`);
+    point = await page.evaluate(imagePoint);
+  }
+  expect(point, `No clickable ${selector} (${naturalWidth}px)`).not.toBeNull();
+  return point;
+}
 
 /** 本の印のファイルにある、しおりかマーカー。`test` が通るまで待つ */
 async function savedMarks(key, kind, test) {
@@ -106,8 +174,7 @@ const savedHighlights = (key, test) => savedMarks(key, "highlights", test);
 
 /** 画面にある、章の本文の文字の範囲。`midParagraph` は、最初の文字が段落の途中にあるか */
 const WHERE = `import('/src/reader/textPosition.ts').then((m) => {
-  const frames = [...document.querySelectorAll('.epub-content iframe')]
-    .filter((f) => getComputedStyle(f).visibility !== 'hidden');
+  const frames = ${READING_FRAMES}.filter(${CHAPTER_LOADED});
   const range = m.visibleTextRange(frames, 'horizontal');
   if (!range) return null;
   let before = 0;
@@ -141,8 +208,8 @@ async function savedOffset(key, offset) {
  * その言葉を返す。点は文字が組まれた場所から求める。
  */
 const DRAG_OVER_TEXT = (length) => `(() => {
-  const frame = [...document.querySelectorAll('.epub-content iframe')]
-    .find((f) => getComputedStyle(f).visibility !== 'hidden');
+  const frame = ${READING_FRAMES}.find(${CHAPTER_LOADED});
+  if (!frame) return null;
   const doc = frame.contentDocument;
   const box = frame.getBoundingClientRect();
   const { clientWidth: width, clientHeight: height } = doc.documentElement;
@@ -185,8 +252,8 @@ const DRAG_OVER_TEXT = (length) => `(() => {
  * 文字は文書の順に並べ、始めと終わりが画面に収まるところを探す。
  */
 const DRAG_OVER_CHARS = (length) => `(() => {
-  const frame = [...document.querySelectorAll('.epub-content iframe')]
-    .find((f) => getComputedStyle(f).visibility !== 'hidden');
+  const frame = ${READING_FRAMES}.find(${CHAPTER_LOADED});
+  if (!frame) return null;
   const doc = frame.contentDocument;
   const box = frame.getBoundingClientRect();
   const { clientWidth: width, clientHeight: height } = doc.documentElement;
@@ -233,8 +300,8 @@ const DRAG_OVER_CHARS = (length) => `(() => {
  * 収まる切れ目を探す。
  */
 const DRAG_ACROSS_PARAGRAPHS = (before, after) => `(() => {
-  const frame = [...document.querySelectorAll('.epub-content iframe')]
-    .find((f) => getComputedStyle(f).visibility !== 'hidden');
+  const frame = ${READING_FRAMES}.find(${CHAPTER_LOADED});
+  if (!frame) return null;
   const doc = frame.contentDocument;
   const box = frame.getBoundingClientRect();
   const { clientWidth: width, clientHeight: height } = doc.documentElement;
@@ -278,8 +345,7 @@ const DRAG_ACROSS_PARAGRAPHS = (before, after) => `(() => {
   return null;
 })()`;
 /** 画面のページで選んでいる文字 */
-const SELECTED_TEXT = `[...document.querySelectorAll('.epub-content iframe')]
-  .filter((f) => getComputedStyle(f).visibility !== 'hidden')
+const SELECTED_TEXT = `${READING_FRAMES}.filter(${CHAPTER_LOADED})
   .map((f) => f.contentWindow.getSelection().toString())
   .find((text) => text) ?? ''`;
 const SINGLE_BUTTON = ".display-panel.open .spread-mode-switcher .mode-button:nth-child(1)";
@@ -309,35 +375,15 @@ async function choosePages(button) {
  * 開き直す前の画面 (同じ題名・読み込み済みの文書) で待ち終え、開き直しの途中で押したキーが
  * 捨てられる (読み込み中はページを送らない)
  */
-const REMEMBER_FRAMES = `window.e2eFramesBefore = new WeakSet(document.querySelectorAll('.epub-content iframe'))`;
-
-/** 開いた本を、覚えた後に作られた文書で出し終えるまで待つ */
 async function waitForOpened(key) {
-  await waitFor(
-    page,
-    `document.querySelector('.book-title')?.textContent === ${js(FIXTURE_BOOKS[key].title)}
-      && document.querySelector('.epub-content-visible') !== null
-      && document.querySelector('.loading-overlay') === null
-      && [...document.querySelectorAll('.epub-content iframe')]
-        .some((f) => !window.e2eFramesBefore?.has(f) && getComputedStyle(f).visibility !== 'hidden'
-          && f.contentDocument?.readyState === 'complete')`,
-    { timeoutMs: 30_000 },
-  );
+  await waitForBookView(page, { title: FIXTURE_BOOKS[key].title, afterOpen: true });
 }
 
 /** FIXTURE_BOOKS に無い、テストが書いた本を開き、その章の文書を出し終えるまで待つ */
 async function openFile(file, title) {
-  await page.evaluate(REMEMBER_FRAMES);
+  await page.evaluate(REMEMBER_BOOK_FRAMES);
   await openBook(file);
-  await waitFor(
-    page,
-    `document.querySelector('.book-title')?.textContent === ${js(title)}
-      && document.querySelector('.loading-overlay') === null
-      && [...document.querySelectorAll('.epub-content iframe')]
-        .some((f) => !window.e2eFramesBefore?.has(f) && getComputedStyle(f).visibility !== 'hidden'
-          && f.contentDocument?.readyState === 'complete')`,
-    { timeoutMs: 30_000 },
-  );
+  await waitForBookView(page, { title, afterOpen: true });
 }
 
 /** 設定のファイル (settings.json) の欄。まだ書かれていなければ空 */
@@ -377,7 +423,7 @@ async function savedBookSettings(condition) {
 }
 
 async function open(key) {
-  await page.evaluate(REMEMBER_FRAMES);
+  await page.evaluate(REMEMBER_BOOK_FRAMES);
   await openBook(key);
   await waitForOpened(key);
 }
@@ -485,7 +531,7 @@ describe("vertical, right to left", () => {
     expect(await page.evaluate(VISIBLE_TEXT)).toContain("第一章");
     expect(
       await page.evaluate(
-        `[...document.querySelectorAll('.epub-content iframe')].some((f) => f.contentDocument?.querySelector('ruby rt')?.textContent === 'はやて')`,
+        `${READING_FRAMES}.filter(${CHAPTER_LOADED}).some((f) => f.contentDocument.querySelector('ruby rt')?.textContent === 'はやて')`,
       ),
     ).toBe(true);
     expect(await totalPages()).toBeGreaterThan(3);
@@ -516,40 +562,7 @@ describe("vertical, right to left", () => {
 
   test("clicking the illustration enlarges it, and Escape closes it", async () => {
     await goToTocEntry(2);
-    await waitFor(page, `${VISIBLE_TEXT}.includes('第二章')`);
-    // 画像の中の点 (ページの座標)。見開きでは両方のページに同じ章の文書があり、画像が見えて
-    // いるのは片方だけ (どちらになるかはフォントで変わる)。アプリ (reader/views.ts の
-    // imageSourceAt) と同じく、ページの文書で画像に当たる点を探す。<img> の箱は描いた画像より
-    // 大きいことがあるので、ページに見えている部分の上の角の近くから試す
-    const IMAGE_POINT = `(() => {
-      for (const frame of document.querySelectorAll('.epub-content iframe')) {
-        const img = frame.contentDocument?.querySelector('img');
-        if (getComputedStyle(frame).visibility === 'hidden' || !img) continue;
-        const f = frame.getBoundingClientRect();
-        const r = img.getBoundingClientRect();
-        const left = Math.max(r.left, 0);
-        const right = Math.min(r.right, f.width);
-        const top = Math.max(r.top, 0);
-        const bottom = Math.min(r.bottom, f.height);
-        if (right - left < 2 || bottom - top < 2) continue;
-        const dx = Math.min(40, (right - left) / 2);
-        const dy = Math.min(40, (bottom - top) / 2);
-        for (const [x, y] of [[left + dx, top + dy], [right - dx, top + dy]]) {
-          if (frame.contentDocument.elementFromPoint(x, y) === img) {
-            return { x: Math.round(f.left + x), y: Math.round(f.top + y) };
-          }
-        }
-      }
-      return null;
-    })()`;
-    // 挿絵が章の最初のページに収まるかもフォントで変わる (Windows では次のページに回る)。
-    // 見えるまでページを送る (右綴じなので ← が次)
-    let point = await page.evaluate(IMAGE_POINT);
-    for (let turns = 0; !point && turns < 3; turns++) {
-      await turn("ArrowLeft");
-      point = await page.evaluate(IMAGE_POINT);
-    }
-    expect(point).not.toBeNull();
+    const point = await findIllustrationPoint('img[alt="挿絵"]', 600, "ArrowLeft");
     // 画像は本から返し、ページの中に base64 で持たない
     const images = await page.evaluate(VISIBLE_IMAGES);
     expect(images.length).toBeGreaterThan(0);
@@ -580,9 +593,8 @@ describe("vertical, right to left", () => {
       .click()`);
     await waitFor(
       page,
-      `[...document.querySelectorAll('.epub-content iframe')]
-        .filter((f) => getComputedStyle(f).visibility !== 'hidden')
-        .some((f) => f.contentWindow?.getSelection()?.toString() === '稜線')`,
+      `${READING_FRAMES}.filter(${CHAPTER_LOADED})
+        .some((f) => f.contentWindow.getSelection()?.toString() === '稜線')`,
     );
     expect(await currentPage()).not.toBe(before);
     expect(await page.evaluate(VISIBLE_TEXT)).toContain("第三章");
@@ -849,8 +861,8 @@ describe("notes, keys and settings", () => {
     // 画面のマーカーの最初の行の真ん中 (ウィンドウの座標)。閉じていくパネルの覆いがまだ
     // 残っている間は、クリックがページに届かないので待つ
     const highlightAt = `(() => {
-      const frame = [...document.querySelectorAll('.epub-content iframe')]
-        .find((f) => getComputedStyle(f).visibility !== 'hidden' && f.contentWindow.CSS?.highlights?.size > 0);
+      const frame = ${READING_FRAMES}.filter(${CHAPTER_LOADED})
+        .find((f) => f.contentWindow.CSS?.highlights?.size > 0);
       if (!frame) return null;
       const [range] = [...frame.contentWindow.CSS.highlights.values()].flatMap((h) => [...h]);
       const r = range.getClientRects()[0];
@@ -1032,28 +1044,17 @@ describe("horizontal, left to right", () => {
 
   test("a note reference shows its note beside it, from another chapter or the same one", async () => {
     await turn("ArrowLeft");
-    /** ページのリンクのある場所 (ウィンドウの座標) */
-    const linkAt = (selector) =>
-      page.evaluate(`(() => {
-        const frame = [...document.querySelectorAll('.epub-content iframe')]
-          .find((f) => getComputedStyle(f).visibility !== 'hidden');
-        const f = frame.getBoundingClientRect();
-        const r = frame.contentDocument.querySelector(${js(selector)}).getBoundingClientRect();
-        return { x: Math.round(f.left + r.left + r.width / 2), y: Math.round(f.top + r.top + r.height / 2) };
-      })()`);
     const popupText = `(document.querySelector('.footnote-popup .footnote-body')?.innerText ?? '')`;
 
     // 後注。最後の章から読む。ページはめくらない
-    const endnote = await linkAt('a[href="ch3.xhtml#note-1"]');
-    await clickAt(page, endnote.x, endnote.y);
+    await clickReadingElement('a[href="ch3.xhtml#note-1"]');
     await waitFor(page, `${popupText}.includes('The log is kept in the chart room.')`);
     expect(await currentPage()).toBe(1);
     await press(page, "Escape", { selector: "body" });
     await waitFor(page, `document.querySelector('.footnote-popup') === null`);
 
     // 同じ章を指す <sup> の番号。ルビの読みは除く
-    const footnote = await linkAt('a[href="#fn-2"]');
-    await clickAt(page, footnote.x, footnote.y);
+    await clickReadingElement('a[href="#fn-2"]');
     await waitFor(page, `${popupText}.includes('In pencil, always.')`);
     expect(await page.evaluate(`${popupText}.includes('ALWAYS')`)).toBe(false);
 
@@ -1067,8 +1068,7 @@ describe("horizontal, left to right", () => {
 
   test("a two-page spread shows two pages side by side and turns two at a time", async () => {
     // ページは今も 1 枚ずつ数える。見開きはそのうちの 2 枚を出す
-    const visibleFrames = `[...document.querySelectorAll('.epub-content iframe')]
-      .filter((f) => getComputedStyle(f).visibility !== 'hidden').length`;
+    const visibleFrames = `${READING_FRAMES}.filter(${CHAPTER_LOADED}).length`;
     expect(await page.evaluate(visibleFrames)).toBe(1);
 
     await choosePages(SPREAD_BUTTON);
@@ -1086,7 +1086,7 @@ describe("horizontal, left to right", () => {
   test("stays with the words being read when the font size changes", async () => {
     // 画面にある、章の本文の文字 (src/reader/textPosition.ts)
     const onScreen = `import('/src/reader/textPosition.ts').then((m) => m.visibleTextRange(
-      [...document.querySelectorAll('.epub-content iframe')].filter((f) => getComputedStyle(f).visibility !== 'hidden')))`;
+      ${READING_FRAMES}.filter(${CHAPTER_LOADED})))`;
     const counted = PAGES_COUNTED;
     await waitFor(page, counted, { timeoutMs: 20_000 });
     while ((await currentPage()) < 6) await turn("ArrowRight");
@@ -1131,8 +1131,7 @@ describe("margins and letter spacing", () => {
 
   test("the middle margin closes up a spread, and pages can widen to the window", async () => {
     // 画面の枠 (左から右)。余白と幅
-    const panes = `JSON.stringify([...document.querySelectorAll('.epub-content iframe')]
-      .filter((f) => getComputedStyle(f).visibility !== 'hidden')
+    const panes = `JSON.stringify(${READING_FRAMES}.filter(${CHAPTER_LOADED})
       .sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left)
       .map((f) => {
         const style = f.contentWindow.getComputedStyle(f.contentDocument.getElementById('epub-content-wrapper'));
@@ -1179,18 +1178,6 @@ describe("links in the text", () => {
   const TITLE = inVisibleFrame("doc.title");
   /** ページの上の知らせの文字 */
   const NOTICE = `(document.querySelector('.notice-banner')?.innerText ?? '')`;
-  /** 見えている章のリンクのある場所 (ウィンドウの座標) */
-  const clickLink = async (selector) => {
-    const point = await page.evaluate(`(() => {
-      const frame = [...document.querySelectorAll('.epub-content iframe')]
-        .filter((f) => getComputedStyle(f).visibility !== 'hidden')
-        .find((f) => f.contentDocument.querySelector(${js(selector)}));
-      const f = frame.getBoundingClientRect();
-      const r = frame.contentDocument.querySelector(${js(selector)}).getBoundingClientRect();
-      return { x: Math.round(f.left + r.left + r.width / 2), y: Math.round(f.top + r.top + r.height / 2) };
-    })()`);
-    await clickAt(page, point.x, point.y);
-  };
   const BACK_BUTTON = `header.toolbar button[aria-label^="Back to where you jumped"]`;
   /** 章の文書がどこかへ移っていない (blob: の文書のまま) */
   const FRAMES_STAY = `[...document.querySelectorAll('.epub-content iframe')]
@@ -1200,7 +1187,8 @@ describe("links in the text", () => {
   async function openLinks(key) {
     await open(key);
     await choosePages(SINGLE_BUTTON);
-    await waitFor(page, `${inVisibleFrame("doc.title")} === ${js(FIXTURE_BOOKS[key].chapters[0])}`);
+    await goToTocEntry(1);
+    await waitFor(page, `${TITLE} === ${js(FIXTURE_BOOKS[key].chapters[0])}`);
   }
 
   /**
@@ -1211,32 +1199,32 @@ describe("links in the text", () => {
     await openLinks(key);
 
     // 本の中に置かれた目次のページから、第一章へ
-    await clickLink("#toc-first");
+    await clickReadingElement("#toc-first");
     await waitFor(page, `${TITLE} === ${js(FIXTURE_BOOKS[key].chapters[1])}`);
     const start = await currentPage();
 
     // 章をまたぐ相互参照は、ほかの章の途中 (終わりの段落) へ移る
-    await clickLink("#cross-ref");
+    await clickReadingElement("#cross-ref");
     await waitFor(page, `${TITLE} === ${js(FIXTURE_BOOKS[key].chapters[2])} && ${VISIBLE_TEXT}.includes(${js(late)})`);
     // Backspace で元の場所 (リンクのあったページ) に戻る
     await press(page, "Backspace", { selector: "body" });
     await waitFor(page, `${TITLE} === ${js(FIXTURE_BOOKS[key].chapters[1])} && ${PAGE_LABELS}.current === ${start}`);
 
     // 同じ章の中のリンクは、ページだけを替える。戻るボタンで戻る
-    await clickLink("#to-end");
+    await clickReadingElement("#to-end");
     await waitFor(page, `${VISIBLE_TEXT}.includes(${js(end)})`);
     expect(await currentPage()).toBeGreaterThan(start);
     await click(page, BACK_BUTTON);
     await waitFor(page, `${PAGE_LABELS}.current === ${start}`);
 
     // 目次へ戻るリンク → 戻る
-    await clickLink("#to-toc");
+    await clickReadingElement("#to-toc");
     await waitFor(page, `${TITLE} === ${js(FIXTURE_BOOKS[key].chapters[0])}`);
     await press(page, "Backspace", { selector: "body" });
     await waitFor(page, `${TITLE} === ${js(FIXTURE_BOOKS[key].chapters[1])} && ${PAGE_LABELS}.current === ${start}`);
 
     // 注の番号は、今までどおり注をその場に出す (移動しない)
-    await clickLink("#same-note");
+    await clickReadingElement("#same-note");
     await waitFor(page, `document.querySelector('.footnote-popup .footnote-body') !== null`);
     expect(await currentPage()).toBe(start);
     await press(page, "Escape", { selector: "body" });
@@ -1244,16 +1232,20 @@ describe("links in the text", () => {
   }
 
   /** 本の外へのリンクは開かず、アドレスを示す。壊れたリンクは見つからないと知らせる。どちらもページは動かない */
-  async function outsideAndBroken() {
+  async function outsideAndBroken(key) {
+    await open(key);
+    await choosePages(SINGLE_BUTTON);
+    await goToTocEntry(2);
+    await waitFor(page, `${TITLE} === ${js(FIXTURE_BOOKS[key].chapters[1])}`);
     const start = await currentPage();
-    await clickLink("#outside");
+    await clickReadingElement("#outside");
     await waitFor(page, `${NOTICE}.includes('https://example.com/outside?q=1')`);
     // アドレスは文字として出る (要素にはならない)
     expect(await page.evaluate(`document.querySelector('.notice-banner .notice-address')?.textContent`)).toBe(
       "https://example.com/outside?q=1",
     );
     expect(await currentPage()).toBe(start);
-    await clickLink("#broken");
+    await clickReadingElement("#broken");
     await waitFor(page, `${NOTICE}.includes('not found in this book')`);
     expect(await currentPage()).toBe(start);
     // 文書も、どこへも移っていない (blob: のまま、sandbox もそのまま)
@@ -1267,7 +1259,7 @@ describe("links in the text", () => {
   });
 
   test("in a vertical book, a link outside the book shows its address and a broken link says so", async () => {
-    await outsideAndBroken();
+    await outsideAndBroken("linksVertical");
   });
 
   test("in a horizontal book, a link in the contents or the text moves there, and Back returns", async () => {
@@ -1275,7 +1267,7 @@ describe("links in the text", () => {
   });
 
   test("in a horizontal book, a link outside the book shows its address and a broken link says so", async () => {
-    await outsideAndBroken();
+    await outsideAndBroken("linksHorizontal");
   });
 
   /**
@@ -1421,19 +1413,7 @@ describe("links in the text", () => {
    * 見えている章のリンクの、i 番目の文字の真ん中 (ウィンドウの座標)。リンクの文字は 1 つの文字ノード
    * にある前提
    */
-  const charPoint = (selector, i) =>
-    page.evaluate(`(() => {
-      const frame = [...document.querySelectorAll('.epub-content iframe')]
-        .filter((f) => getComputedStyle(f).visibility !== 'hidden')
-        .find((f) => f.contentDocument.querySelector(${js(selector)}));
-      const f = frame.getBoundingClientRect();
-      const node = frame.contentDocument.querySelector(${js(selector)}).firstChild;
-      const range = frame.contentDocument.createRange();
-      range.setStart(node, ${i});
-      range.setEnd(node, ${i} + 1);
-      const r = range.getBoundingClientRect();
-      return { x: Math.round(f.left + r.left + r.width / 2), y: Math.round(f.top + r.top + r.height / 2) };
-    })()`);
+  const charPoint = (selector, i) => waitFor(page, pointInReadingPage(selector, i));
   /** from から to までを、文字を選ぶドラッグでなぞる (終わったらメニューが出る) */
   const dragBetween = (from, to) =>
     page.evaluate(`(() => {
@@ -1456,7 +1436,7 @@ describe("links in the text", () => {
    */
   async function markedLinks(key) {
     await openLinks(key);
-    await clickLink("#toc-first");
+    await clickReadingElement("#toc-first");
     await waitFor(page, `${TITLE} === ${js(FIXTURE_BOOKS[key].chapters[1])}`);
     const start = await currentPage();
 
@@ -1471,7 +1451,7 @@ describe("links in the text", () => {
     await new Promise((resolve) => setTimeout(resolve, 700));
 
     // マーカーのかかった #cross-ref を押す: たどらずにメニューが開く。選ぶまで、文書も動かない
-    await clickLink("#cross-ref");
+    await clickReadingElement("#cross-ref");
     await waitFor(page, MENU);
     expect(await page.evaluate(`${TITLE}`)).toBe(FIXTURE_BOOKS[key].chapters[1]);
     expect(await currentPage()).toBe(start);
@@ -1502,14 +1482,14 @@ describe("links in the text", () => {
     await waitFor(page, `${PAGE_LABELS}.current === ${start}`);
 
     // マーカーの無いリンク (#to-toc) は 1 回でたどる
-    await clickLink("#to-toc");
+    await clickReadingElement("#to-toc");
     await waitFor(page, `${TITLE} === ${js(FIXTURE_BOOKS[key].chapters[0])}`);
     expect(await page.evaluate(NO_MENU)).toBe(true);
     await press(page, "Backspace", { selector: "body" });
     await waitFor(page, `${TITLE} === ${js(FIXTURE_BOOKS[key].chapters[1])} && ${PAGE_LABELS}.current === ${start}`);
 
     // マーカーのメニューを閉じても、リンクはたどられない。メニューの外のマーカーの無い所は、ふつうに押せる
-    await clickLink("#cross-ref");
+    await clickReadingElement("#cross-ref");
     await waitFor(page, MENU);
     await press(page, "Escape", { selector: "body" });
     await waitFor(page, NO_MENU);
@@ -1534,13 +1514,13 @@ describe("links in the text", () => {
     const OPEN_NOTE = ".selection-menu .open-note";
     const POPUP_RECT = `(() => { const r = document.querySelector('.footnote-popup').getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); })()`;
     await openLinks(key);
-    await clickLink("#toc-first");
+    await clickReadingElement("#toc-first");
     await waitFor(page, `${TITLE} === ${js(FIXTURE_BOOKS[key].chapters[1])}`);
     const start = await currentPage();
     const noteBody = key === "linksVertical" ? "注の本文。" : "The note text.";
 
     // マーカーの無い注の番号は、1 回で注の窓が出る (メニューは出ない)
-    await clickLink("#same-note");
+    await clickReadingElement("#same-note");
     await waitFor(page, POPUP);
     expect(await page.evaluate(NO_MENU)).toBe(true);
     await press(page, "Escape", { selector: "body" });
@@ -1563,23 +1543,7 @@ describe("links in the text", () => {
     // 押した位置の最寄りの文字の境目 (文字の前の位置) で判定するので、文字の真ん中ではなく、
     // かかっているかが確かな所を押す。かかった字は前側の 1/4 (その字の前の位置)、かかっていない字は、
     // かかった字と離れる側の 1/4 (縦書きは上、横書きは左が「前」)
-    const near = (index, t) =>
-      page.evaluate(`(() => {
-        const frame = [...document.querySelectorAll('.epub-content iframe')]
-          .filter((f) => getComputedStyle(f).visibility !== 'hidden')
-          .find((f) => f.contentDocument.querySelector('#same-note'));
-        const f = frame.getBoundingClientRect();
-        const node = frame.contentDocument.querySelector('#same-note').firstChild;
-        const range = frame.contentDocument.createRange();
-        range.setStart(node, ${index});
-        range.setEnd(node, ${index} + 1);
-        const r = range.getBoundingClientRect();
-        const vertical = ${key === "linksVertical"};
-        return {
-          x: Math.round(f.left + r.left + r.width * (vertical ? 0.5 : ${t})),
-          y: Math.round(f.top + r.top + r.height * (vertical ? ${t} : 0.5)),
-        };
-      })()`);
+    const near = (index, t) => waitFor(page, pointInReadingPage("#same-note", index, t));
     const bare = await near(1 - markedIndex, markedIndex === 1 ? 0.25 : 0.75);
     await clickAt(page, bare.x, bare.y);
     await waitFor(page, POPUP);
@@ -1634,7 +1598,7 @@ describe("links in the text", () => {
   /** マーカーを引いたリンクは、キーで選んで Enter を押しても、クリックと同じにマーカーのメニューが開く */
   test("in a horizontal book, Enter on a marked link opens the marker's menu, like a click", async () => {
     await openLinks("linksHorizontal");
-    await clickLink("#toc-first");
+    await clickReadingElement("#toc-first");
     await waitFor(page, `${TITLE} === ${js(FIXTURE_BOOKS.linksHorizontal.chapters[1])}`);
     const start = await currentPage();
     // 前の試験が、#cross-ref から #to-end にまたがるマーカーを引いている
@@ -1704,7 +1668,7 @@ describe("fixed layout", () => {
     expect(await page.evaluate(`document.querySelector('.next-volume')`)).toBeNull();
     await press(page, "End", { selector: "body" });
     await waitFor(page, `document.querySelector('.next-volume .primary-button')?.textContent.includes(${js(FIXTURE_BOOKS.aozora.title)})`);
-    await page.evaluate(REMEMBER_FRAMES);
+    await page.evaluate(REMEMBER_BOOK_FRAMES);
     await click(page, ".next-volume .primary-button");
     // 読み込みの途中で次のテストに渡さない
     await waitForOpened("aozora");
@@ -1723,15 +1687,14 @@ describe("Aozora Bunko text", () => {
     // 見えている文書のルビを待つ
     await waitFor(
       page,
-      `[...document.querySelectorAll('.epub-content iframe')]
-        .some((f) => getComputedStyle(f).visibility !== 'hidden' && f.contentDocument?.querySelector('ruby rt')?.textContent === 'はやて')`,
+      `${READING_FRAMES}.filter(${CHAPTER_LOADED})
+        .some((f) => f.contentDocument.querySelector('ruby rt')?.textContent === 'はやて')`,
     );
     expect(await turn("ArrowLeft")).toBe(2);
   });
 
   test("v turns it horizontal, left to right, for this book only, and v turns it back", async () => {
-    const shown = `[...document.querySelectorAll('.epub-content iframe')]
-      .filter((f) => getComputedStyle(f).visibility !== 'hidden')
+    const shown = `${READING_FRAMES}.filter(${CHAPTER_LOADED})
       .map((f) => getComputedStyle(f.contentDocument.querySelector('#epub-content-wrapper')).writingMode)
       .join()`;
     const words = await page.evaluate(`(${VISIBLE_TEXT}).trim().slice(0, 5)`);
@@ -1757,8 +1720,7 @@ describe("Aozora Bunko text", () => {
   });
 
   test("with no middle margin, a spread of vertical text is one page that runs across the middle", async () => {
-    const panes = `[...document.querySelectorAll('.epub-content iframe')]
-      .filter((f) => getComputedStyle(f).visibility !== 'hidden')
+    const panes = `${READING_FRAMES}.filter(${CHAPTER_LOADED})
       .map((f) => Math.round(f.getBoundingClientRect().width))`;
     await choosePages(SPREAD_BUTTON);
     await waitFor(page, `${panes}.length === 2`);
@@ -1794,8 +1756,8 @@ describe("Aozora Bunko zip", () => {
     ]);
     await waitFor(
       page,
-      `[...document.querySelectorAll('.epub-content iframe')]
-        .some((f) => getComputedStyle(f).visibility !== 'hidden' && f.contentDocument?.querySelector('ruby rt')?.textContent === 'はやて')`,
+      `${READING_FRAMES}.filter(${CHAPTER_LOADED})
+        .some((f) => f.contentDocument.querySelector('ruby rt')?.textContent === 'はやて')`,
     );
     expect(await turn("ArrowLeft")).toBe(2);
   });
@@ -2246,7 +2208,7 @@ describe("more Aozora Bunko typography", () => {
       ...Array.from({ length: 43 }, (_, i) => `横組み${i + 1}。これは確認用の行です。`),
       "［＃ここで横組み終わり］", "続きの本文。", "", "底本：見本",
     ].join("\n"));
-    await page.evaluate(REMEMBER_FRAMES);
+    await page.evaluate(REMEMBER_BOOK_FRAMES);
     await openBook(pathToBook);
     await waitFor(page, `${VISIBLE_TEXT}.includes('横組み43')`);
     await choosePages(SINGLE_BUTTON);
@@ -2399,38 +2361,17 @@ describe("more Aozora Bunko typography", () => {
 });
 
 describe("illustrations in an Aozora Bunko zip", () => {
-  const picture = (naturalWidth) => `(() => {
-    for (const frame of document.querySelectorAll('.epub-content iframe')) {
-      if (getComputedStyle(frame).visibility === 'hidden') continue;
-      const img = frame.contentDocument?.querySelector('img.aozora-illustration');
-      if (!img || !img.complete || img.naturalWidth !== ${naturalWidth}) continue;
-      const r = img.getBoundingClientRect();
-      const f = frame.getBoundingClientRect();
-      const x = Math.max(0, r.left) + Math.min(20, r.width / 2);
-      const y = Math.max(0, r.top) + Math.min(20, r.height / 2);
-      if (frame.contentDocument.elementFromPoint(x, y) !== img) continue;
-      return { x: f.left + x, y: f.top + y, width: r.width, height: r.height,
-        paneWidth: f.width, paneHeight: f.height, src: img.src, naturalWidth: img.naturalWidth };
-    }
-    return null;
-  })()`;
-
   async function findPicture(key, naturalWidth) {
-    // 差し替えは 2 回の描画を待って旧ビューを隠すので、旧章と新章が同時に見える間は待つ。
-    await waitFor(page, `(() => {
-      const frames = [...document.querySelectorAll('.epub-content iframe')].filter((f) => getComputedStyle(f).visibility !== 'hidden');
-      return frames.length === 1 && frames[0].contentDocument?.querySelector('img.aozora-illustration')?.naturalWidth === ${naturalWidth};
-    })()`);
-    let found = await page.evaluate(picture(naturalWidth));
-    for (let turns = 0; !found && turns < 5; turns++) {
-      await turn(key);
-      found = await page.evaluate(picture(naturalWidth));
-    }
-    expect(found).not.toBeNull();
-    expect(found.src).toMatch(RESOURCE_URL);
-    expect(found.width).toBeLessThanOrEqual(found.paneWidth + 1);
-    expect(found.height).toBeLessThanOrEqual(found.paneHeight + 1);
-    return found;
+    const point = await findIllustrationPoint("img.aozora-illustration", naturalWidth, key);
+    const picture = await page.evaluate(inVisibleFrame(`(() => {
+      const img = doc.querySelector('img.aozora-illustration');
+      const { width, height } = img.getBoundingClientRect();
+      return { width, height, paneWidth: frame.clientWidth, paneHeight: frame.clientHeight, src: img.src };
+    })()`));
+    expect(picture.src).toMatch(RESOURCE_URL);
+    expect(picture.width).toBeLessThanOrEqual(picture.paneWidth + 1);
+    expect(picture.height).toBeLessThanOrEqual(picture.paneHeight + 1);
+    return { ...point, ...picture };
   }
 
   for (const mode of ["vertical", "horizontal"]) {
@@ -2444,7 +2385,6 @@ describe("illustrations in an Aozora Bunko zip", () => {
       await goToTocEntry(1);
       await waitFor(page, `${VISIBLE_TEXT}.includes('絵の前の文章。')`);
       const image = await findPicture(mode === "vertical" ? "ArrowLeft" : "ArrowRight", 320);
-      expect(image.naturalWidth).toBe(320);
       expect(await page.evaluate(inVisibleFrame(`win.getComputedStyle(doc.querySelector('.aozora-image-label'), '::after').content`))).toBe('"緑の挿絵"');
       expect(await page.evaluate(inVisibleFrame(`win.getComputedStyle(doc.querySelector('.aozora-image-label')).display`))).toBe("block");
       mkdirSync(path.join(RUN_DIR, "screenshots"), { recursive: true });
@@ -2456,7 +2396,6 @@ describe("illustrations in an Aozora Bunko zip", () => {
       await goToTocEntry(2);
       await waitFor(page, `${VISIBLE_TEXT}.includes('大きな絵の前。')`);
       const large = await findPicture(mode === "vertical" ? "ArrowLeft" : "ArrowRight", 1600);
-      expect(large.naturalWidth).toBe(1600);
       expect(large.width).toBeLessThan(1600);
     });
   }
@@ -2464,23 +2403,23 @@ describe("illustrations in an Aozora Bunko zip", () => {
   test("uses visible labels for unsafe, absent and non-image entries without shifting text offsets", async () => {
     await goToTocEntry(3);
     await waitFor(page, `${VISIBLE_TEXT}.includes('代わりの表示の前。')`);
-    await waitFor(page, `[...document.querySelectorAll('.epub-content iframe')].filter((f) => getComputedStyle(f).visibility !== 'hidden').length === 1`);
-    const labels = await page.evaluate(inVisibleFrame(`[...doc.querySelectorAll('.aozora-image-label')].map((label) => ({ text: label.dataset.label, drawn: win.getComputedStyle(label, '::after').content, nodes: label.childNodes.length }))`));
+    const { labels, positions } = await page.evaluate(inVisibleFrame(`(async () => {
+      const { readableTextNodes } = await import('/src/reader/textPosition.ts');
+      const labels = [...doc.querySelectorAll('.aozora-image-label')].map((label) => ({
+        text: label.dataset.label, drawn: win.getComputedStyle(label, '::after').content, nodes: label.childNodes.length,
+      }));
+      const text = readableTextNodes(doc).map((node) => node.data).join('');
+      const old = doc.cloneNode(true);
+      for (const node of old.querySelectorAll('.aozora-image-label, .aozora-illustration')) node.remove();
+      const without = readableTextNodes(old).map((node) => node.data).join('');
+      return { labels, positions: { text, without, after: text.indexOf('代わりの表示の後。'), beforeAfter: without.indexOf('代わりの表示の後。') } };
+    })()`));
     expect(labels.map((label) => label.text)).toEqual([
       "［挿絵：../escape.png］", "［挿絵：/absolute.png］", "［挿絵：C:drive.png］", "［挿絵：back\\slash.png］",
       "見つからない図", "［挿絵：fake.png］", "［挿絵：script.svg］",
     ]);
     expect(labels.every((label) => label.nodes === 0 && label.drawn !== "none")).toBe(true);
     expect(await page.evaluate(VISIBLE_IMAGES)).toEqual([]);
-    const positions = await page.evaluate(`import('/src/reader/textPosition.ts').then((m) => {
-      const frame = [...document.querySelectorAll('.epub-content iframe')].find((f) => getComputedStyle(f).visibility !== 'hidden');
-      const doc = frame.contentDocument;
-      const text = m.readableTextNodes(doc).map((node) => node.data).join('');
-      const old = doc.cloneNode(true);
-      for (const node of old.querySelectorAll('.aozora-image-label, .aozora-illustration')) node.remove();
-      const without = m.readableTextNodes(old).map((node) => node.data).join('');
-      return { text, without, after: text.indexOf('代わりの表示の後。'), beforeAfter: without.indexOf('代わりの表示の後。') };
-    })`);
     expect(positions.text).toBe(positions.without);
     expect(positions.after).toBeGreaterThan(0);
     expect(positions.after).toBe(positions.beforeAfter);
@@ -2492,7 +2431,7 @@ describe("illustrations in an Aozora Bunko zip", () => {
       { name: "fig.png", data: png(320, 240, [78, 154, 6]) },
     ]));
     await openFile(file, "説明だけの章");
-    await waitFor(page, `${VISIBLE_IMAGES}.length === 1 && ${VISIBLE_IMAGES}.every((image) => image.loaded)`);
+    await waitFor(page, `${VISIBLE_IMAGES}.length === 1 && ${IMAGES_LOADED}`);
     expect(await page.evaluate(inVisibleFrame(`({ fullPage: doc.querySelector('.epub-image-page') !== null, caption: win.getComputedStyle(doc.querySelector('.aozora-image-label'), '::after').content })`))).toEqual({ fullPage: false, caption: '"山と川"' });
   });
 
@@ -2556,13 +2495,12 @@ describe("comic archive", () => {
   test("opens a CBZ with its pages in order, named by its ComicInfo.xml, turning right to left", async () => {
     await open("comic");
     await choosePages(SINGLE_BUTTON);
-    const title = `[...document.querySelectorAll('.epub-content iframe')]
-      .filter((f) => getComputedStyle(f).visibility !== 'hidden')
+    const title = `${READING_FRAMES}.filter(${CHAPTER_LOADED})
       .map((f) => f.contentDocument.title)`;
     expect(await page.evaluate(title)).toEqual(["1"]);
     const [first] = await page.evaluate(VISIBLE_IMAGES);
     expect(first.src).toMatch(RESOURCE_URL);
-    await waitFor(page, `${VISIBLE_IMAGES}.every((image) => image.loaded)`);
+    await waitFor(page, `${IMAGES_LOADED}`);
 
     // p2 は p1 の後、p10 の前に来る。名前を数として並べる
     await press(page, "ArrowLeft", { selector: "body" });
@@ -2576,8 +2514,7 @@ describe("comic archive", () => {
 describe("fixed-layout pages on whole pixels", () => {
   // ページの大きさが小数だと、iframe は丸められるのに中の body は小数の幅で縮小され、最後の 1 列が
   // 塗り切れずに背景が線に見える (端の暗い漫画の見開きの真ん中に明るい縦線が出た)
-  const visibleGeometry = `[...document.querySelectorAll('.epub-content iframe')]
-    .filter((f) => getComputedStyle(f).visibility !== 'hidden')
+  const visibleGeometry = `[...document.querySelectorAll('.epub-content [data-active-chapter-view] iframe')]
     .map((f) => {
       const r = f.getBoundingClientRect();
       const b = f.contentDocument.body.getBoundingClientRect();
@@ -2599,16 +2536,11 @@ describe("fixed-layout pages on whole pixels", () => {
     await openFile(darkComic(), "Dark pages");
     // 見開きにすると、アプリは見開きの文書を組み直す。組み終えるまで (前の 1 ページの画面が残る間)
     // ページ送りのキーは無視される (useNavigation の settled) ので、組み直した文書が出てから送る
-    await page.evaluate(REMEMBER_FRAMES);
+    await page.evaluate(REMEMBER_BOOK_FRAMES);
     await choosePages(SPREAD_BUTTON);
-    await waitFor(
-      page,
-      `[...document.querySelectorAll('.epub-content iframe')]
-        .some((f) => !window.e2eFramesBefore?.has(f) && getComputedStyle(f).visibility !== 'hidden'
-          && f.contentDocument?.readyState === 'complete')`,
-    );
+    await waitForBookView(page, { title: "Dark pages", afterOpen: true });
     await press(page, "ArrowLeft", { selector: "body" });
-    await waitFor(page, `${visibleGeometry}.length === 2 && ${VISIBLE_IMAGES}.every((image) => image.loaded)`);
+    await waitFor(page, `${visibleGeometry}.length === 2 && ${IMAGES_LOADED}`);
     const [left, right] = await page.evaluate(visibleGeometry);
     for (const pane of [left, right]) {
       expect(Number.isInteger(pane.width)).toBe(true);
@@ -2625,7 +2557,7 @@ describe("fixed-layout pages on whole pixels", () => {
   test("a single page is whole pixels too, wherever it is centred", async () => {
     await openFile(darkComic(), "Dark pages");
     await choosePages(SINGLE_BUTTON);
-    await waitFor(page, `${visibleGeometry}.length === 1 && ${VISIBLE_IMAGES}.every((image) => image.loaded)`);
+    await waitFor(page, `${visibleGeometry}.length === 1 && ${IMAGES_LOADED}`);
     const [pane] = await page.evaluate(visibleGeometry);
     expect(Number.isInteger(pane.width) && Number.isInteger(pane.height)).toBe(true);
     expect(Number.isInteger(pane.left) && Number.isInteger(pane.top)).toBe(true);
@@ -2635,8 +2567,7 @@ describe("fixed-layout pages on whole pixels", () => {
 
 describe("shifting fixed-layout spreads", () => {
   const shiftButton = '.display-panel.open [aria-keyshortcuts="S"]';
-  const visibleTitles = `[...document.querySelectorAll('.epub-content iframe')]
-    .filter((f) => getComputedStyle(f).visibility !== 'hidden')
+  const visibleTitles = `${READING_FRAMES}.filter(${CHAPTER_LOADED})
     .sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left)
     .map((f) => f.contentDocument?.title)`;
   const seePages = (titles) => waitFor(page, `JSON.stringify(${visibleTitles}) === ${js(js(titles))}
@@ -2756,24 +2687,29 @@ describe("shifting fixed-layout spreads", () => {
 });
 
 describe("comic in a zip", () => {
-  const titles = `[...document.querySelectorAll('.epub-content iframe')]
-    .filter((f) => getComputedStyle(f).visibility !== 'hidden')
-    .map((f) => f.contentDocument.title)`;
+  const frames = "[...document.querySelectorAll('.epub-content [data-active-chapter-view] iframe')]";
+  const titles = `${frames}.map((f) => f.contentDocument.title)`;
+  const images = `${frames}.flatMap((f) => [...(f.contentDocument?.images ?? [])])
+    .map((img) => ({ src: img.getAttribute('src'), loaded: img.complete && img.naturalWidth > 0 }))`;
+  const loadedPage = (number) => `(() => {
+    const frames = ${frames};
+    if (frames.length !== 1 || frames[0].contentDocument?.title !== ${js(number)}) return false;
+    const [image] = frames[0].contentDocument.images;
+    return image?.complete && image.naturalWidth > 0;
+  })()`;
 
   test("opens a zip of pictures only as a comic, in order, turning right to left, named by the zip", async () => {
     await open("comicZip");
     await choosePages(SINGLE_BUTTON);
-    await waitFor(page, `${VISIBLE_IMAGES}.length === 1 && ${VISIBLE_IMAGES}.every((image) => image.loaded)`);
-    expect(await page.evaluate(titles)).toEqual(["1"]);
-    const [first] = await page.evaluate(VISIBLE_IMAGES);
+    await waitFor(page, loadedPage("1"));
+    const [first] = await page.evaluate(images);
     expect(first.src).toMatch(RESOURCE_URL);
     expect(await totalPages()).toBe(FIXTURE_BOOKS.comicZip.pages);
     // p7, p8, p9, p10 の順 (p10 は p7 の後ろ。名前を数として並べる)。右から左へ送る
     expect(await turn("ArrowLeft")).toBe(2);
     expect(await turn("ArrowLeft")).toBe(3);
     expect(await turn("ArrowLeft")).toBe(4);
-    await waitFor(page, `${titles}.join() === '4'`);
-    await waitFor(page, `${VISIBLE_IMAGES}.every((image) => image.loaded)`);
+    await waitFor(page, loadedPage("4"));
     // 戻れる
     expect(await turn("ArrowRight")).toBe(3);
     // 画像には、縦や横に変える文字が無い
@@ -2783,8 +2719,7 @@ describe("comic in a zip", () => {
   test("opens a zip of pictures with a plain description text as a comic too", async () => {
     await open("comicZipNote");
     await choosePages(SINGLE_BUTTON);
-    expect(await page.evaluate(titles)).toEqual(["1"]);
-    await waitFor(page, `${VISIBLE_IMAGES}.every((image) => image.loaded)`);
+    await waitFor(page, loadedPage("1"));
     expect(await totalPages()).toBe(FIXTURE_BOOKS.comicZipNote.pages);
     expect(await page.evaluate(`document.querySelector('.error-message')`)).toBeNull();
   });
@@ -2792,11 +2727,48 @@ describe("comic in a zip", () => {
   test("opens ten pictures with two plain descriptions as a comic", async () => {
     await open("comicZipNotes");
     await choosePages(SINGLE_BUTTON);
-    await waitFor(page, `${VISIBLE_IMAGES}.length === 1 && ${VISIBLE_IMAGES}.every((image) => image.loaded)`);
-    expect(await page.evaluate(titles)).toEqual(["1"]);
+    await waitFor(page, loadedPage("1"));
     expect(await totalPages()).toBe(FIXTURE_BOOKS.comicZipNotes.pages);
     expect(await turn("ArrowLeft")).toBe(2);
     expect(await page.evaluate(`document.querySelector('.error-message')`)).toBeNull();
+  });
+
+  test("reverses an image ZIP's page turns, keeps the page and remembers the direction per book", async () => {
+    const rtl = ".display-panel.open .page-direction-switcher button:first-child";
+    const ltr = ".display-panel.open .page-direction-switcher button:last-child";
+    const spreadTitles = `${frames}
+      .sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left)
+      .map((f) => f.contentDocument.title)`;
+    await open("comicZip");
+    await choosePages(SINGLE_BUTTON);
+    await press(page, "Home", { selector: "body" });
+    await waitFor(page, `${titles}.join() === '1'`);
+    const before = await currentPage();
+    await openDisplay();
+    expect(await page.evaluate(`document.querySelector('${rtl}').getAttribute('aria-pressed')`)).toBe("true");
+    await closePanels();
+    await press(page, "d", { selector: "body" });
+    await waitFor(page, `${titles}.join() === '${before}'`);
+    expect(await turn("ArrowRight")).toBe(before + 1);
+    await savedBookSettings((books) => Object.values(books).some((book) => book.reversePageDirection));
+    await savedPosition("comicZip", (entry) => entry.chapterIndex === before);
+
+    await open("comicZipNotes");
+    await openDisplay();
+    expect(await page.evaluate(`document.querySelector('${rtl}').getAttribute('aria-pressed')`)).toBe("true");
+    await closePanels();
+    await open("comicZip");
+    await choosePages(SPREAD_BUTTON);
+    await press(page, "Home", { selector: "body" });
+    await waitFor(page, `${spreadTitles}.join() === '1'`);
+    await press(page, "ArrowRight", { selector: "body" });
+    const leftToRight = await waitFor(page, `${spreadTitles}.length === 2 && ${spreadTitles}`);
+    await openDisplay();
+    expect(await page.evaluate(`document.querySelector('${ltr}').getAttribute('aria-pressed')`)).toBe("true");
+    await click(page, rtl);
+    await closePanels();
+    await waitFor(page, `JSON.stringify(${spreadTitles}) === ${js(js(leftToRight.toReversed()))}`);
+    await savedBookSettings((books) => Object.values(books).every((book) => !book.reversePageDirection));
   });
 
   test("a zip with several texts and too few pictures says why, and the next book opens", async () => {
@@ -2846,6 +2818,8 @@ describe("reopening a Japanese horizontal book", () => {
     test(`opens ${name} where it was left, on a page that starts in the middle of a paragraph`, async () => {
       await open("horizontalJa");
       await choosePages(button);
+      // ページ数は組み直す前の値も残る。選んだ表示になってからページを送る。
+      await waitFor(page, `(${WHERE}).then((where) => where?.panes === ${panes})`);
       await waitFor(page, `${PAGES_COUNTED}`, { timeoutMs: 20_000 });
       let where = null;
       for (let i = 0; i < 30 && !(where?.midParagraph && (await currentPage()) >= 3); i++) {
@@ -2989,11 +2963,9 @@ describe("the next start", () => {
     await startApp({ keepData: true, book: "horizontal" });
     page = await connectApp();
 
-    await waitFor(page, `document.querySelector('.book-title')?.textContent === ${js(FIXTURE_BOOKS.horizontal.title)}`);
+    // 前回の位置で開くので章は決めず、実際に本文が読めるまで待つ。
+    await waitForBookView(page, { title: FIXTURE_BOOKS.horizontal.title, minTextLength: 51 });
     expect(await page.evaluate(`document.querySelector('.error-message') === null`)).toBe(true);
-    // startApp は最初のビューが見えるまで待つ。本文が空の画面を返さない (前回の位置で開くので、
-    // どの章かは決めない)
-    expect((await page.evaluate(VISIBLE_TEXT)).trim().length).toBeGreaterThan(50);
   }, 120_000);
 
   // ウィンドウを最初に描くまで、アニメーションフレームは届かない (ソフトウェア描画の Xvfb では起動の
@@ -3004,13 +2976,13 @@ describe("the next start", () => {
     await page.evaluate(`window.e2eAnimationFrame = window.requestAnimationFrame; window.requestAnimationFrame = () => 0`);
     try {
       await open("vertical");
-      expect((await page.evaluate(VISIBLE_TEXT)).trim().length).toBeGreaterThan(50);
+      await waitForBookView(page, { title: FIXTURE_BOOKS.vertical.title, minTextLength: 51 });
     } finally {
       await page.evaluate(`window.requestAnimationFrame = window.e2eAnimationFrame`);
     }
     // フレームが届く前の状態を、次の試験に持ち越さない
     await open("horizontal");
-    expect((await page.evaluate(VISIBLE_TEXT)).trim().length).toBeGreaterThan(50);
+    await waitForBookView(page, { title: FIXTURE_BOOKS.horizontal.title, minTextLength: 51 });
   }, 120_000);
 });
 
@@ -3307,7 +3279,7 @@ describe("a heading at the foot of a page", () => {
     await choosePages(SINGLE_BUTTON);
     await waitFor(page, PAGES_COUNTED);
     const geometry = await page.evaluate(`(() => {
-      const fr = [...document.querySelectorAll('.epub-content iframe')].find((f) => getComputedStyle(f).visibility !== 'hidden');
+      const fr = ${READING_FRAMES}.find(${CHAPTER_LOADED});
       const d = fr.contentDocument;
       const pageOf = (el) => {
         const r = d.createRange(); r.selectNodeContents(el);
@@ -3352,7 +3324,7 @@ describe("a heading at the foot of a page", () => {
       await choosePages(SINGLE_BUTTON);
       await waitFor(page, PAGES_COUNTED);
       const heading = await page.evaluate(`(() => {
-        const fr = [...document.querySelectorAll('.epub-content iframe')].find((f) => getComputedStyle(f).visibility !== 'hidden');
+        const fr = ${READING_FRAMES}.find(${CHAPTER_LOADED});
         const h = fr.contentDocument.querySelector('h1, h2');
         const r = fr.contentDocument.createRange(); r.selectNodeContents(h);
         return Math.floor((r.getClientRects()[0].left + 1) / fr.clientWidth);
@@ -3533,11 +3505,12 @@ describe("the reading log", () => {
     })()`);
     try {
       await openFile(file, title);
-      await waitFor(page, PAGES_COUNTED, { timeoutMs: 20_000 });
+      await page.evaluate("document.fonts.ready.then(() => true)");
+      await waitFor(page, `${PAGES_COUNTED} && ${inVisibleFrame("doc.fonts.status === 'loaded'")}`, { timeoutMs: 20_000 });
       await page.evaluate("window.dispatchEvent(new Event('blur'))");
       for (let i = 0; i < 5; i++) {
         if (i > 0) await page.evaluate("window.e2eReadingNow += 2500");
-        await turn("ArrowRight");
+        await turn("PageDown");
       }
     } finally {
       await page.evaluate(`(() => {
@@ -3595,8 +3568,7 @@ describe("the reading log", () => {
 });
 
 describe("zooming a comic page", () => {
-  const visibleRow = `[...document.querySelectorAll('[data-chapter-view]')]
-    .find((row) => row.style.visibility !== 'hidden' && row.style.zIndex !== '1')`;
+  const visibleRow = `document.querySelector('[data-active-chapter-view]')`;
   const transform = () => page.evaluate(`${visibleRow}?.style.transform ?? ''`);
   const scaleOf = async () => {
     const match = (await transform()).match(/scale\(([\d.]+)\)/);
@@ -3616,7 +3588,7 @@ describe("zooming a comic page", () => {
     await open(key);
     await choosePages(SINGLE_BUTTON);
     await pressKey("Home");
-    await waitFor(page, `${titles}.join() === '1' && ${VISIBLE_IMAGES}.every((image) => image.loaded)`);
+    await waitFor(page, `${titles}.join() === '1' && ${IMAGES_LOADED}`);
   };
 
   test("zooms with + - 0, shows the zoom, and 0 puts the page back exactly", async () => {
@@ -3753,8 +3725,7 @@ describe("zooming a comic page", () => {
 });
 
 describe("fitting a comic page to the width", () => {
-  const visibleRow = `[...document.querySelectorAll('[data-chapter-view]')]
-    .find((row) => row.style.visibility !== 'hidden' && row.style.zIndex !== '1')`;
+  const visibleRow = `document.querySelector('[data-active-chapter-view]')`;
   const offsetY = async () => {
     const match = (await page.evaluate(`${visibleRow}?.style.transform ?? ''`)).match(/translate\((-?[\d.]+)px(?:, (-?[\d.]+)px)?\)/);
     return match ? Number(match[2] ?? 0) : 0;
@@ -3777,7 +3748,7 @@ describe("fitting a comic page to the width", () => {
     await choosePages(SPREAD_BUTTON);
     await pressKey("Home");
     // 見開きのずらしは、前の試験が残したままかもしれない (最初のページは 1 枚か、2 枚の組の片方)
-    await waitFor(page, `${PAGE_LABELS}.current === 1 && ${VISIBLE_IMAGES}.every((image) => image.loaded)`);
+    await waitFor(page, `${PAGE_LABELS}.current === 1 && ${IMAGES_LOADED}`);
     const [width, height] = await container();
 
     await openDisplay();
@@ -3909,8 +3880,9 @@ describe("reading a comic as one column", () => {
   const pressKey = (key) => press(page, key, { selector: "body" });
   const scrollButton = ".display-panel.open .fixed-view-switcher .mode-button:nth-child(3)";
   const fitButton = ".display-panel.open .fixed-view-switcher .mode-button:nth-child(1)";
-  const columnReady = `${host} !== null && document.querySelectorAll('[data-chapter-view]').length === 0
-    && [...document.querySelectorAll('.scroll-page iframe')].every((f) => f.contentDocument?.readyState === 'complete')`;
+  const columnReady = `${host} !== null && document.querySelectorAll('[data-chapter-view]').length === 0`;
+  const columnPageReady = (index) =>
+    `(${CHAPTER_LOADED})(document.querySelector('.scroll-page[data-page="${index}"] iframe'))`;
   const wheel = (init) => page.evaluate(`window.dispatchEvent(new WheelEvent('wheel', {
     bubbles: true, cancelable: true, ${Object.entries(init).map(([k, v]) => `${k}: ${js(v)}`).join(", ")} })); true`);
 
@@ -3919,12 +3891,14 @@ describe("reading a comic as one column", () => {
     await click(page, scrollButton);
     await closePanels();
     await waitFor(page, columnReady);
+    await waitForBookView(page);
   };
   const backToFit = async () => {
     await openDisplay();
     await click(page, fitButton);
     await closePanels();
     await waitFor(page, `${host} === null`);
+    await waitForBookView(page);
   };
 
   test("puts the pages one under another, reads them by scrolling, and follows the page you are on", async () => {
@@ -3968,8 +3942,7 @@ describe("reading a comic as one column", () => {
     // 位置スライダー。右綴じのスライダーは値が小さいほど後ろのページ (値 v はページ 総数 - v)
     await fill(page, ".position-slider", "1");
     await waitFor(page, `${PAGE_LABELS}.current === ${COLUMN_PAGES - 1}`);
-    await waitFor(page, `[...document.querySelectorAll('.scroll-page')].some((el) => el.dataset.page === '${COLUMN_PAGES - 2}'
-      && el.querySelector('iframe')?.contentDocument?.readyState === 'complete')`);
+    await waitFor(page, columnPageReady(COLUMN_PAGES - 2));
 
     // 読書位置は今のページ。開き直すと、そのページが出る (最後のページに着くと読み終えた印が付き、
     // 次は最初から開くので、ここでは最後に着く前に試す)
@@ -3983,6 +3956,7 @@ describe("reading a comic as one column", () => {
     page = await connectApp();
     await openFile(file, "Column 1");
     await waitFor(page, columnReady);
+    await waitForBookView(page);
     await waitFor(page, `${PAGE_LABELS}.current === ${COLUMN_PAGES - 1}`);
     expect(await mountedPages()).toContain(COLUMN_PAGES - 2);
 
@@ -4013,7 +3987,6 @@ describe("reading a comic as one column", () => {
     await pressKey("Home");
     await chooseScroll();
     const width = await page.evaluate(`${host}.clientWidth`);
-    await waitFor(page, `document.querySelector('.scroll-page iframe')?.contentDocument?.readyState === 'complete'`);
     const event = await page.evaluate(`(() => {
       const r = ${host}.getBoundingClientRect();
       const clientX = Math.round(r.left + r.width / 2);
@@ -4039,13 +4012,14 @@ describe("reading a comic as one column", () => {
     // ← → は横にはみ出している間は横へ動かす
     const left = await page.evaluate(`${host}.scrollLeft`);
     await pressKey("ArrowRight");
-    expect(await page.evaluate(`${host}.scrollLeft`)).toBeGreaterThan(left);
+    await waitFor(page, `${host}.scrollLeft > ${left}`);
     await pressKey("+");
     await waitFor(page, `document.querySelector('.page-zoom-percent')?.textContent === '250%'`);
     await pressKey("0");
     await waitFor(page, `document.querySelector('.page-zoom-controls') === null`);
     expect(await page.evaluate(`parseFloat(document.querySelector('.scroll-track').style.width)`)).toBeCloseTo(width, 0);
-    expect(await page.evaluate(`${host}.scrollLeft`)).toBe(0);
+    // 操作部が消えた後も、WebView2 ではトラックの幅と横スクロールが次の描画で確定する。
+    await waitFor(page, `${host}.scrollLeft === 0 && ${host}.scrollWidth === ${width}`);
     // ホイールはスクロール (ページ送りにはしない)
     await wheel({ deltaY: 300 });
     await waitFor(page, `${host}.scrollTop === 300`);
@@ -4102,8 +4076,7 @@ describe("reading a comic as one column", () => {
     expect(await totalPages()).toBe(pages);
     await pressKey("End");
     await waitFor(page, `${PAGE_LABELS}.current === ${pages}`);
-    await waitFor(page, `[...document.querySelectorAll('.scroll-page')].some((el) => el.dataset.page === '${pages - 1}'
-      && el.querySelector('iframe')?.contentDocument?.readyState === 'complete')`);
+    await waitFor(page, columnPageReady(pages - 1));
     // どのページも幅いっぱいで、ページの宣言した大きさの縦横比のまま
     const ratios = await page.evaluate(`[...document.querySelectorAll('.scroll-page')].map((el) => el.offsetHeight / el.offsetWidth)`);
     expect(ratios.length).toBeGreaterThan(0);
@@ -4136,8 +4109,7 @@ describe("reading a comic as one column", () => {
     for (const [value, expected] of [[120, 119], [0, 239], [239, 0]]) {
       await fill(page, ".position-slider", String(value));
       await waitFor(page, `${PAGE_LABELS}.current === ${expected + 1}`);
-      await waitFor(page, `[...document.querySelectorAll('.scroll-page')].some((el) => Number(el.dataset.page) === ${expected}
-        && el.querySelector('iframe')?.contentDocument?.readyState === 'complete')`);
+      await waitFor(page, columnPageReady(expected));
       await near(expected);
     }
     // 1 画面ずつ送っていっても、持つ数は増えない
@@ -4330,6 +4302,86 @@ describe("accessibility: the keyboard alone and what a screen reader is told", (
     expect(said).toMatch(/\d/);
     expect(said).toContain(String(await totalPages()));
   }, 60_000);
+});
+
+describe("fullscreen reading", () => {
+  test("F11 fills the viewport or leaves room for the high-contrast toolbar, and Escape exits", async () => {
+    await open("horizontal");
+    const highContrast = await page.evaluate("matchMedia('(prefers-contrast: more)').matches");
+    if (process.env.HAYATE_E2E_HIGH_CONTRAST) expect(highContrast).toBe(true);
+    const originalHeight = await page.evaluate(`document.querySelector('.epub-content').clientHeight`);
+    const originalFrame = `window.e2eBeforeFullscreen`;
+
+    // Xvfb has no window manager. Stub only the native fullscreen calls so the
+    // real webview has to resize and repaginate even when its viewport stays the same.
+    await page.evaluate(`(() => {
+      const content = document.querySelector('.epub-content');
+      const visibleView = () => [...content.querySelectorAll('[data-chapter-view]')]
+        .find((row) => getComputedStyle(row).visibility === 'visible');
+      ${originalFrame} = content.querySelector('[data-active-chapter-view] iframe');
+      window.e2eFullscreenWentBlank = false;
+      const observer = new MutationObserver(() => {
+        if (!visibleView()) window.e2eFullscreenWentBlank = true;
+      });
+      observer.observe(content, { subtree: true, childList: true, attributes: true, attributeFilter: ['style'] });
+
+      const tauri = window.__TAURI_INTERNALS__;
+      const invoke = tauri.invoke;
+      let fullscreen = false;
+      tauri.invoke = (cmd, args, options) => {
+        if (cmd === 'plugin:window|is_fullscreen') return Promise.resolve(fullscreen);
+        if (cmd === 'plugin:window|set_fullscreen') {
+          fullscreen = args.value;
+          return Promise.resolve();
+        }
+        return invoke.call(tauri, cmd, args, options);
+      };
+      window.e2eRestoreFullscreen = () => {
+        tauri.invoke = invoke;
+        observer.disconnect();
+        delete ${originalFrame};
+        delete window.e2eFullscreenWentBlank;
+      };
+    })()`);
+
+    try {
+      await press(page, "F11", { selector: "body" });
+      await waitFor(page, `(() => {
+        const content = document.querySelector('.fullscreen-reading .epub-content');
+        if (!content) return false;
+        const rect = content.getBoundingClientRect();
+        const toolbar = document.querySelector('.toolbar').getBoundingClientRect();
+        return rect.top === (${highContrast} ? toolbar.bottom : 0) &&
+          rect.left === 0 && rect.width === innerWidth && rect.bottom === innerHeight;
+      })()`);
+      if (!highContrast) {
+        await waitFor(page, `[...document.querySelectorAll('[data-active-chapter-view] iframe')].some((frame) =>
+          frame !== ${originalFrame} && frame.getBoundingClientRect().height > ${originalHeight})`);
+      }
+      expect(await page.evaluate(`window.e2eFullscreenWentBlank`)).toBe(false);
+      await waitFor(page, `document.querySelector('.toolbar.idle') !== null`);
+      if (highContrast) {
+        expect(await page.evaluate("getComputedStyle(document.querySelector('.toolbar')).opacity")).toBe("1");
+      }
+      const screenshots = path.join(RUN_DIR, "screenshots");
+      mkdirSync(screenshots, { recursive: true });
+      writeFileSync(path.join(screenshots, highContrast ? "fullscreen-high-contrast.png" : "fullscreen-reading.png"), await page.screenshot());
+
+      await page.evaluate(`window.dispatchEvent(new MouseEvent('mousemove'))`);
+      await waitFor(page, `document.querySelector('.toolbar:not(.idle)') !== null`);
+      const height = await page.evaluate("document.querySelector('.epub-content').clientHeight");
+      if (highContrast) expect(height).toBe(originalHeight);
+      else expect(height).toBeGreaterThan(originalHeight);
+      await openDisplay();
+      await press(page, "Escape");
+      await waitFor(page, `document.querySelector('.display-panel.open') === null`);
+      expect(await page.evaluate(`document.querySelector('.fullscreen-reading') !== null`)).toBe(true);
+      await press(page, "Escape");
+      await waitFor(page, "document.querySelector('.fullscreen-reading') === null");
+    } finally {
+      await page.evaluate(`window.e2eRestoreFullscreen(); delete window.e2eRestoreFullscreen`);
+    }
+  });
 });
 
 describe("overall", () => {

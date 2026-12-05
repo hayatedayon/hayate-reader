@@ -6,6 +6,7 @@ const rust = vi.hoisted(() => ({
   writingMode: vi.fn(),
   spreadShift: vi.fn(),
   fixedView: vi.fn(),
+  reversePageDirection: vi.fn(),
   order: [] as string[],
 }));
 vi.mock("./api", () => ({
@@ -13,11 +14,12 @@ vi.mock("./api", () => ({
   setBookWritingMode: rust.writingMode,
   setBookSpreadShift: rust.spreadShift,
   setBookFixedView: rust.fixedView,
+  setBookReversePageDirection: rust.reversePageDirection,
   getSettings: () => Promise.resolve({}),
   saveSettings: () => Promise.resolve(),
 }));
 
-import { loadBookSettings, rememberFixedSpreadShift, rememberFixedView, rememberWritingMode } from "./bookSettings";
+import { loadBookSettings, rememberFixedSpreadShift, rememberFixedView, rememberReversePageDirection, rememberWritingMode } from "./bookSettings";
 import { resetSettingsForTests, settleSettings, setSettingsFailureHandler } from "./settingsFile";
 
 beforeEach(() => {
@@ -33,21 +35,24 @@ beforeEach(() => {
   rust.fixedView.mockReset().mockImplementation(async (book: string, view: unknown) => {
     rust.order.push(`view ${book} ${view}`);
   });
+  rust.reversePageDirection.mockReset().mockImplementation(async (book: string, reversed: boolean) => {
+    rust.order.push(`direction ${book} ${reversed}`);
+  });
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
 
 describe("loadBookSettings", () => {
   it("returns what is remembered for the book", async () => {
-    rust.read.mockResolvedValue({ writingMode: "horizontal", spreadShift: true, fixedView: "width" });
-    expect(await loadBookSettings("v1:a")).toEqual({ writingMode: "horizontal", spreadShift: true, fixedView: "width" });
+    rust.read.mockResolvedValue({ writingMode: "horizontal", spreadShift: true, fixedView: "width", reversePageDirection: true });
+    expect(await loadBookSettings("v1:a")).toEqual({ writingMode: "horizontal", spreadShift: true, fixedView: "width", reversePageDirection: true });
     expect(rust.read).toHaveBeenCalledWith("v1:a");
   });
 
   it("opens the book as it is when what is remembered cannot be read or makes no sense", async () => {
     rust.read.mockRejectedValue(new Error("gone"));
-    expect(await loadBookSettings("v1:a")).toEqual({ writingMode: null, spreadShift: false, fixedView: null });
+    expect(await loadBookSettings("v1:a")).toEqual({ writingMode: null, spreadShift: false, fixedView: null, reversePageDirection: false });
     rust.read.mockResolvedValue({ writingMode: "diagonal", spreadShift: "yes", fixedView: "zoom" });
-    expect(await loadBookSettings("v1:a")).toEqual({ writingMode: null, spreadShift: false, fixedView: null });
+    expect(await loadBookSettings("v1:a")).toEqual({ writingMode: null, spreadShift: false, fixedView: null, reversePageDirection: false });
   });
 });
 
@@ -58,6 +63,8 @@ describe("remembering", () => {
     rememberWritingMode("v1:a", null);
     rememberFixedView("v1:a", "width");
     rememberFixedView("v1:a", "fit");
+    rememberReversePageDirection("v1:a", true);
+    rememberReversePageDirection("v1:a", false);
     await settleSettings();
     // 窓に収める表示は、覚えている値を消す (null)
     expect(rust.order).toEqual([
@@ -66,6 +73,8 @@ describe("remembering", () => {
       "mode v1:a null",
       "view v1:a width",
       "view v1:a null",
+      "direction v1:a true",
+      "direction v1:a false",
     ]);
   });
 

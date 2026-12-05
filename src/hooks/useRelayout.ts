@@ -11,9 +11,9 @@ import { reflowLayoutKey } from "../reader/chapterHtml";
 import type { BookState, ChapterView, Locator, NavPosition } from "../reader/types";
 import { chooseWritingMode } from "../reader/writingMode";
 import { choiceKey } from "../reader/writingModeChoices";
-import type { FixedView, WritingMode } from "../reader/types";
+import type { FixedView, PageDirection, WritingMode } from "../reader/types";
 import { resolveThemeColors, type ThemeSettings } from "./useTheme";
-import { rememberFixedSpreadShift, rememberFixedView, rememberWritingMode } from "../bookSettings";
+import { rememberFixedSpreadShift, rememberFixedView, rememberReversePageDirection, rememberWritingMode } from "../bookSettings";
 
 /**
  * 描き直しが useEpub に求めるもの。getter は ref を読み、`setBook` は本の状態 (ref と
@@ -34,6 +34,7 @@ export interface RelayoutContext {
 
 export function useRelayout(
   ctxRef: React.RefObject<RelayoutContext>,
+  containerRef: React.RefObject<HTMLDivElement | null>,
   settings: ThemeSettings,
   /** 本全体のページ数。数え終えた章が増えるたびに変わる */
   pageCounts: (number | undefined)[]
@@ -52,6 +53,15 @@ export function useRelayout(
     if (ctx.isChapterPrePaginated(chapterIndex)) return 0;
     const fraction = chapterFraction(page, totalPages);
     return textAnchor != null ? { fraction, textOffset: textAnchor } : { fraction };
+  }, [ctxRef]);
+
+  const setPageDirection = useCallback((direction: PageDirection) => {
+    const ctx = ctxRef.current;
+    const { book, position } = ctx;
+    if (!book.bookInfo || !book.bookPath || !book.canChangePageDirection || book.pageDirection === direction) return;
+    rememberReversePageDirection(choiceKey(book.bookInfo.fingerprint ?? "", book.bookPath), direction !== book.ownPageDirection);
+    ctx.setBook({ ...book, pageDirection: direction });
+    void ctx.showLocation(position.fixedPageIndex ?? position.chapterIndex, 0, true);
   }, [ctxRef]);
 
   // ページの組み方や描き方を変える設定 (テーマ・フォント・見開き) は、用意したすべての
@@ -140,11 +150,18 @@ export function useRelayout(
     if (view?.ready) ctx.prerenderNeighbours(view);
   }, [pageCounts, ctxRef]);
 
-  // ウィンドウの大きさが変わったら、今のビューを描き直す
+  // ウィンドウを動かさずにツールバーを重ねたときも、読書領域の大きさに合わせて描き直す。
   useEffect(() => {
+    const viewer = containerRef.current?.parentElement;
+    if (!viewer) return;
+    let width = viewer.clientWidth;
+    let height = viewer.clientHeight;
     let resizeTimeout: ReturnType<typeof setTimeout> | null = null;
 
-    const handleResize = () => {
+    const observer = new ResizeObserver(() => {
+      if (width === viewer.clientWidth && height === viewer.clientHeight) return;
+      width = viewer.clientWidth;
+      height = viewer.clientHeight;
       if (resizeTimeout) clearTimeout(resizeTimeout);
       resizeTimeout = setTimeout(() => {
         const ctx = ctxRef.current;
@@ -152,14 +169,14 @@ export function useRelayout(
           void ctx.showLocation(ctx.position.fixedPageIndex ?? ctx.position.chapterIndex, currentStart(), true);
         }
       }, 200);
-    };
+    });
 
-    window.addEventListener("resize", handleResize);
+    observer.observe(viewer);
     return () => {
-      window.removeEventListener("resize", handleResize);
+      observer.disconnect();
       if (resizeTimeout) clearTimeout(resizeTimeout);
     };
-  }, [ctxRef, currentStart]);
+  }, [containerRef, ctxRef, currentStart]);
 
-  return { setWritingMode, toggleFixedSpreadShift, setFixedView, toggleFixedView };
+  return { setWritingMode, setPageDirection, toggleFixedSpreadShift, setFixedView, toggleFixedView };
 }

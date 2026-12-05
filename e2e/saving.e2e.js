@@ -4,13 +4,13 @@ import path from "node:path";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { annotationsFile, connectApp, FIXTURE_DIR, READING_STATE_FILE, RUN_DIR, setLanguage, startApp, stopApp } from "../scripts/agent/app.js";
 import { FIXTURE_BOOKS } from "../scripts/agent/fixtures.js";
-import { click, press, waitFor, watchConsole } from "../scripts/agent/page.js";
+import { CHAPTER_LOADED, READING_FRAMES, REMEMBER_BOOK_FRAMES, click, press, waitFor, waitForBookView, watchConsole } from "../scripts/agent/page.js";
 
 let page;
 let consoleWatch;
 const DRAG_OVER_TEXT = (length) => `(() => {
-  const frame = [...document.querySelectorAll('.epub-content iframe')]
-    .find((f) => getComputedStyle(f).visibility !== 'hidden');
+  const frame = ${READING_FRAMES}.find(${CHAPTER_LOADED});
+  if (!frame) return null;
   const doc = frame.contentDocument;
   const box = frame.getBoundingClientRect();
   const { clientWidth: width, clientHeight: height } = doc.documentElement;
@@ -106,8 +106,9 @@ beforeAll(async () => {
   // 表示言語を英語に決めて読み込み直す (設定のファイル。再読み込みの終わりを待つのは setLanguage)
   await setLanguage(page, "en");
   const { openBook } = await import("../scripts/agent/app.js");
+  await page.evaluate(REMEMBER_BOOK_FRAMES);
   await openBook("horizontal");
-  await waitFor(page, "document.querySelector('.epub-content-visible') !== null");
+  await waitForBookView(page, { title: FIXTURE_BOOKS.horizontal.title, afterOpen: true, minTextLength: 51 });
   await listenToSyncResults();
 }, 20 * 60000);
 afterAll(async () => { consoleWatch?.stop(); await page?.close(); await stopApp(); });
@@ -215,6 +216,8 @@ test("the sidebar tabs in English sit in a 2x2 grid instead of leaving Search al
   await click(page, "header.toolbar .toolbar-left > button:nth-child(2)");
   await waitFor(page, "document.querySelector('.sidebar.open') !== null");
   try {
+    await page.evaluate("document.fonts.ready.then(() => true)");
+    await waitFor(page, "document.querySelector('.sidebar.open .sidebar-tabs.stacked') !== null");
     const rows = JSON.parse(
       await page.evaluate(`JSON.stringify([...document.querySelectorAll('.sidebar.open .sidebar-tab')].map((tab) => {
         const rect = tab.getBoundingClientRect();
