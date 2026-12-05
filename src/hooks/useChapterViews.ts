@@ -137,7 +137,7 @@ export function useChapterViews(ctxRef: React.RefObject<ChapterViewsContext>) {
       reflowLayoutKey(settings),
     ].join("|");
     const alignment = spreadActive && book.fixedSpreadShifted;
-    const viewKey = `${layoutKey}|${colors.background}|${colors.text}|${colors.link}|${containerWidth}|${spreadActive ? 2 : 1}|${alignment}|${book.fixedView}`;
+    const viewKey = `${layoutKey}|${colors.background}|${colors.text}|${colors.link}|${containerWidth}|${spreadActive ? 2 : 1}|${alignment}|${book.fixedView}|${book.pageDirection}`;
     return { container, containerWidth, containerHeight, spreadActive, textPanes, textPaneWidth, layoutKey, viewKey };
   }, [ctxRef]);
 
