@@ -143,6 +143,7 @@ Turn pages with the arrow keys, <kbd>Space</kbd>, <kbd>PageUp</kbd> and <kbd>Pag
 - Table of contents (with the chapter you are in marked), a position slider (with the pages left in the chapter and the time left to read) and fullscreen are built in. While you read, the toolbar buttons fade away and come back when you move the mouse. The margin under the text always shows the chapter, the pages left in it and how far into the book you are (not with a margin under 20px, on a page that is only a picture, or in comics).
   Use <kbd>F11</kbd> to toggle fullscreen. Press <kbd>Esc</kbd> to exit fullscreen once any open panels or dialogs are closed.
   While you read in fullscreen, the reading area fills the screen and the toolbar appears over the page.
+  If you enable your system’s higher contrast setting, the toolbar stays above the reading area in fullscreen.
 
 ### 🖍️ Highlights and reading notes
 
