@@ -538,29 +538,78 @@ fn for_update<T: Default>(
     }
 }
 
+/// サイズ上限つきの JSON 書き出しの失敗。アプリのサイズ上限超過と、OS のディスク容量不足を含む
+/// 実際の I/O エラーを明確に分ける。
+#[derive(Debug)]
+pub enum WriteError {
+    /// JSON が `max_bytes` を超えた (元のファイルは変更していない)
+    LimitExceeded,
+    /// ディスク容量不足を含む実際の I/O エラーやシリアライズ失敗
+    Io(io::Error),
+}
+
+impl WriteError {
+    pub fn into_io(self) -> io::Error {
+        match self {
+            Self::LimitExceeded => io::Error::new(
+                io::ErrorKind::StorageFull,
+                "JSON data exceeds its size limit",
+            ),
+            Self::Io(err) => err,
+        }
+    }
+}
+
 /// `value` を整形した JSON で書き、ファイルをまるごと置き換える。
 pub fn write_json<T: Serialize>(file: &Path, value: &T) -> std::io::Result<()> {
-    write_json_within(file, value, u64::MAX)
+    write_json_within(file, value, u64::MAX).map_err(WriteError::into_io)
 }
 
 /// `value` を整形した JSON で一時ファイルへ直接ストリーム書き出しし、ファイルを置き換える。
-/// `max_bytes` を超えた場合は `ErrorKind::StorageFull` を返し、元のファイルは変更しない。
+/// `max_bytes` を超えた場合は `WriteError::LimitExceeded` を返し、元のファイルは変更しない。
 pub fn write_json_within<T: Serialize>(
     file: &Path,
     value: &T,
     max_bytes: u64,
-) -> std::io::Result<()> {
+) -> Result<(), WriteError> {
     write_json_stream(file, value, max_bytes, true)
 }
 
 /// `value` を詰めた JSON で一時ファイルへ直接ストリーム書き出しし、ファイルを置き換える。
-/// `max_bytes` を超えた場合は `ErrorKind::StorageFull` を返し、元のファイルは変更しない。
+/// `max_bytes` を超えた場合は `WriteError::LimitExceeded` を返し、元のファイルは変更しない。
 pub fn write_json_compact_within<T: Serialize>(
     file: &Path,
     value: &T,
     max_bytes: u64,
-) -> std::io::Result<()> {
+) -> Result<(), WriteError> {
     write_json_stream(file, value, max_bytes, false)
+}
+
+fn write_json_to_writer<T: Serialize, W: Write>(
+    inner: W,
+    value: &T,
+    max_bytes: u64,
+    pretty: bool,
+) -> Result<(), WriteError> {
+    let mut writer =
+        LimitedWriter::new(BufWriter::with_capacity(STREAM_BUF_BYTES, inner), max_bytes);
+    let result = if pretty {
+        serde_json::to_writer_pretty(&mut writer, value)
+    } else {
+        serde_json::to_writer(&mut writer, value)
+    };
+    if let Err(err) = result {
+        if writer.exceeded {
+            return Err(WriteError::LimitExceeded);
+        }
+        return Err(WriteError::Io(if err.is_io() {
+            err.into()
+        } else {
+            io::Error::other(err)
+        }));
+    }
+    writer.flush().map_err(WriteError::Io)?;
+    Ok(())
 }
 
 fn write_json_stream<T: Serialize>(
@@ -568,36 +617,29 @@ fn write_json_stream<T: Serialize>(
     value: &T,
     max_bytes: u64,
     pretty: bool,
-) -> std::io::Result<()> {
+) -> Result<(), WriteError> {
     if let Some(dir) = file.parent() {
-        ensure_private_dir(dir)?;
+        ensure_private_dir(dir).map_err(WriteError::Io)?;
     }
-    replace_private_file_atomically(file, |handle| {
-        let mut writer = LimitedWriter::new(
-            BufWriter::with_capacity(STREAM_BUF_BYTES, handle),
-            max_bytes,
-        );
-        let result = if pretty {
-            serde_json::to_writer_pretty(&mut writer, value)
-        } else {
-            serde_json::to_writer(&mut writer, value)
-        };
-        if let Err(err) = result {
-            if writer.exceeded {
-                return Err(io::Error::new(
+    let mut limit_exceeded = false;
+    let outcome = replace_private_file_atomically(file, |handle| {
+        match write_json_to_writer(handle, value, max_bytes, pretty) {
+            Ok(()) => Ok(true),
+            Err(WriteError::LimitExceeded) => {
+                limit_exceeded = true;
+                Err(io::Error::new(
                     io::ErrorKind::StorageFull,
                     "JSON data exceeds its size limit",
-                ));
+                ))
             }
-            return Err(if err.is_io() {
-                err.into()
-            } else {
-                io::Error::other(err)
-            });
+            Err(WriteError::Io(err)) => Err(err),
         }
-        writer.flush()?;
-        Ok(true)
-    })
+    });
+    match outcome {
+        Ok(()) => Ok(()),
+        Err(_) if limit_exceeded => Err(WriteError::LimitExceeded),
+        Err(err) => Err(WriteError::Io(err)),
+    }
 }
 
 /// `data` を `file` に書く。フォルダは、この利用者だけのものとして作る。
@@ -931,14 +973,42 @@ mod tests {
         let original = fs::read(&file).unwrap();
 
         let err = write_json_within(&file, &Sample { value: 99 }, 4).unwrap_err();
-        assert_eq!(err.kind(), io::ErrorKind::StorageFull);
+        assert!(matches!(err, WriteError::LimitExceeded));
         assert_eq!(fs::read(&file).unwrap(), original);
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
 
         let err = write_json_compact_within(&file, &Sample { value: 99 }, 4).unwrap_err();
-        assert_eq!(err.kind(), io::ErrorKind::StorageFull);
+        assert!(matches!(err, WriteError::LimitExceeded));
         assert_eq!(fs::read(&file).unwrap(), original);
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn streaming_write_distinguishes_os_storage_full_from_size_limit() {
+        struct AlwaysFull;
+        impl Write for AlwaysFull {
+            fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
+                Err(io::Error::new(
+                    io::ErrorKind::StorageFull,
+                    "no space left on device",
+                ))
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Err(io::Error::new(
+                    io::ErrorKind::StorageFull,
+                    "no space left on device",
+                ))
+            }
+        }
+
+        let err = write_json_to_writer(AlwaysFull, &Sample { value: 7 }, 1024, true).unwrap_err();
+        match err {
+            WriteError::Io(io_err) => assert_eq!(io_err.kind(), io::ErrorKind::StorageFull),
+            WriteError::LimitExceeded => {
+                panic!("OS StorageFull must not be treated as LimitExceeded")
+            }
+        }
     }
 }
 

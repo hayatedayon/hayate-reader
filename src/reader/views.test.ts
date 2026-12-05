@@ -343,4 +343,34 @@ describe("buildFixedView", () => {
       Object.defineProperty(window, "devicePixelRatio", { value: prevDpr, configurable: true });
     }
   });
+
+  it("aligns the spread seam to a whole physical pixel at 110% DPR (1002 CSS px)", () => {
+    const prevDpr = window.devicePixelRatio;
+    Object.defineProperty(window, "devicePixelRatio", { value: 1.1, configurable: true });
+    try {
+      const spreadLayout: ReflowLayout = {
+        ...layout(true),
+        containerWidth: 1002,
+        containerHeight: 700,
+      };
+      const ctx: ViewContext = {
+        ...context("fit"),
+        chapterViewport: () => ({ width: 1178, height: 1667 }),
+      };
+      const view = buildFixedView(page, page, 1, spreadLayout, ctx);
+      const spread = view.row.firstElementChild as HTMLElement;
+      const [leftCell, rightCell] = Array.from(spread.children) as HTMLElement[];
+      const leftWidth = parseFloat(leftCell.style.flexBasis);
+      expect(leftWidth * 1.1).toBeCloseTo(551, 3);
+      expect(rightCell.style.flexGrow).toBe("1");
+      const panes = Array.from(view.row.querySelectorAll<HTMLElement>("[data-fixed-pane]"));
+      expect(panes).toHaveLength(2);
+      expect(panes[0].style.width).toBe(panes[1].style.width);
+      expect(panes[0].style.height).toBe(panes[1].style.height);
+      expect(Number.isInteger(parseFloat(panes[0].style.width))).toBe(true);
+      destroyView(view);
+    } finally {
+      Object.defineProperty(window, "devicePixelRatio", { value: prevDpr, configurable: true });
+    }
+  });
 });

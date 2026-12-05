@@ -388,6 +388,7 @@ fn read_index_for_update(books: &Path) -> std::io::Result<(Index, bool)> {
 fn write_index(books: &Path, index: &mut Index) -> std::io::Result<()> {
     index.version = FORMAT_VERSION;
     shared_file::write_json_compact_within(&books.join(INDEX_FILE_NAME), &*index, u64::MAX)
+        .map_err(shared_file::WriteError::into_io)
 }
 
 /// 書き出す形の本の記録。人が目で読むものではないので詰めて書く。印の多い記録を整形すると 2
@@ -403,12 +404,9 @@ fn encode(entry: &BookAnnotations, max_bytes: u64) -> Result<Vec<u8>, SaveError>
 
 fn write_book(books: &Path, name: &str, entry: &BookAnnotations) -> Result<(), SaveError> {
     shared_file::write_json_compact_within(&books.join(name), entry, MAX_FILE_BYTES).map_err(
-        |err| {
-            if err.kind() == std::io::ErrorKind::StorageFull {
-                SaveError::Full
-            } else {
-                SaveError::Io(err)
-            }
+        |err| match err {
+            shared_file::WriteError::LimitExceeded => SaveError::Full,
+            shared_file::WriteError::Io(err) => SaveError::Io(err),
         },
     )
 }

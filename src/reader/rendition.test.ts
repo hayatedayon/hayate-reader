@@ -201,6 +201,24 @@ describe("fitViewportToPixels", () => {
       }
     }
   });
+  it("aligns spread seam to whole physical pixels for fractional DPRs including 110%", () => {
+    // 110% (DPR 1.1)・幅 1002 CSS px でも継ぎ目が物理ピクセル境界 (551 物理 px) にそろう
+    const seam110 = spreadHalfWidth(1002, 1.1);
+    expect(seam110 * 1.1).toBeCloseTo(551, 9);
+    expect(Math.abs(seam110 * 1.1 - Math.round(seam110 * 1.1))).toBeLessThan(1e-6);
+
+    for (const dpr of [1.1, 1.15, 1.37]) {
+      for (const cw of [911, 1002, 1279, 1707, 1920]) {
+        const seam = spreadHalfWidth(cw, dpr);
+        expect(Math.abs(seam * dpr - Math.round(seam * dpr))).toBeLessThan(1e-6);
+        const pageMaxWidth = Math.min(seam, cw - seam);
+        const fit = fitViewportToPixels(page, pageMaxWidth, 847, { height: 847 }, dpr);
+        expect(Number.isInteger(fit.width)).toBe(true);
+        expect(Number.isInteger(fit.height)).toBe(true);
+        expect(fit.width).toBeLessThanOrEqual(pageMaxWidth);
+      }
+    }
+  });
 });
 
 describe("ceilFloat32Scale", () => {

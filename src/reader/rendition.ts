@@ -106,28 +106,36 @@ export const fitViewport = (viewport: ViewportSize, maxWidth: number, maxHeight:
   return { width: viewport.width * scale, height: viewport.height * scale, scale };
 };
 
+const exactPhysicalPixelStep = (dpr: number): number | null => {
+  if (!Number.isFinite(dpr) || dpr <= 0) return 1;
+  for (let step = 1; step <= 8; step++) {
+    if (Math.abs(step * dpr - Math.round(step * dpr)) < 1e-4) return step;
+  }
+  return null;
+};
+
 /**
  * `dpr` (`window.devicePixelRatio`) のもとで、CSS ピクセルとしても物理ピクセルとしても
  * 整数になる最小の CSS ピクセル刻み。100%・200%・300% は 1px、150%・250% は 2px、
  * 125%・175%・225% は 4px。見開きの境目やページの端が物理ピクセルの途中に落ちて、
  * 隣り合う 2 つの iframe の間に背景の線が出るのを防ぐ。
  */
-export const physicalPixelStep = (dpr: number = 1): number => {
-  if (!Number.isFinite(dpr) || dpr <= 0) return 1;
-  for (let step = 1; step <= 8; step++) {
-    if (Math.abs(step * dpr - Math.round(step * dpr)) < 1e-4) return step;
-  }
-  return 1;
-};
+export const physicalPixelStep = (dpr: number = 1): number => exactPhysicalPixelStep(dpr) ?? 1;
 
 /**
- * 見開きの中央の継ぎ目 X 座標 (= 左セルの幅)。CSS ピクセルでも物理ピクセルでも整数になるよう
- * `physicalPixelStep(dpr)` の倍数に切り下げる。
+ * 見開きの中央の継ぎ目 X 座標 (= 左セルの幅)。一般的な倍率 (100%・125%・150%・175%・
+ * 200% 等) は CSS ピクセルでも物理ピクセルでも整数になる `physicalPixelStep(dpr)` の倍数に
+ * 切り下げ、110% などの端数倍率では物理ピクセル座標へ丸めてから CSS 座標に戻す。
  */
 export const spreadHalfWidth = (containerWidth: number, dpr: number = 1): number => {
-  const half = Math.max(1, Math.floor(containerWidth / 2));
-  const step = physicalPixelStep(dpr);
-  return half >= step ? Math.floor(half / step) * step : half;
+  if (!Number.isFinite(dpr) || dpr <= 0) return Math.max(1, Math.floor(containerWidth / 2));
+  const step = exactPhysicalPixelStep(dpr);
+  if (step !== null) {
+    const half = Math.max(1, Math.floor(containerWidth / 2));
+    return half >= step ? Math.floor(half / step) * step : half;
+  }
+  const physHalf = Math.max(1, Math.floor((containerWidth / 2) * dpr));
+  return physHalf / dpr;
 };
 
 /**

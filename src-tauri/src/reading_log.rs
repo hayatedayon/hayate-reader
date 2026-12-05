@@ -266,10 +266,11 @@ fn add_within(dir: &Path, delta: Delta, max_bytes: u64) -> std::io::Result<bool>
     }
     file.version = FORMAT_VERSION;
     shared_file::write_json_compact_within(&file_path(dir), &file, max_bytes).map_err(|err| {
-        if err.kind() == std::io::ErrorKind::StorageFull {
-            std::io::Error::new(std::io::ErrorKind::StorageFull, "the reading log is full")
-        } else {
-            err
+        match err {
+            shared_file::WriteError::LimitExceeded => {
+                std::io::Error::new(std::io::ErrorKind::StorageFull, "the reading log is full")
+            }
+            shared_file::WriteError::Io(err) => err,
         }
     })?;
     Ok(true)

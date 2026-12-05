@@ -268,6 +268,7 @@ export function useChapterDisplay(ctxRef: React.RefObject<ChapterDisplayContext>
       if (index < 0 || index >= book.bookInfo.total_chapters) return;
 
       const seq = ++locationSeqRef.current;
+      loadingTargetRef.current = null;
       startAnchorRef.current = locate ? { seq, locate } : null;
       const spine = book.bookInfo.spine;
 
@@ -330,7 +331,6 @@ export function useChapterDisplay(ctxRef: React.RefObject<ChapterDisplayContext>
       if (!force) {
         const view = views.readyView(start);
         if (view) {
-          loadingTargetRef.current = null;
           showView(view, page, index);
           return;
         }

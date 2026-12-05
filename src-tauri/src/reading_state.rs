@@ -502,17 +502,28 @@ fn write_within(
     keep: &str,
     max_bytes: u64,
 ) -> std::io::Result<()> {
+    write_within_with(dir, file, keep, |target, state| {
+        shared_file::write_json_within(target, state, max_bytes)
+    })
+}
+
+fn write_within_with(
+    dir: &Path,
+    file: &mut StateFile,
+    keep: &str,
+    mut write_limited: impl FnMut(&Path, &StateFile) -> Result<(), shared_file::WriteError>,
+) -> std::io::Result<()> {
     file.version = FORMAT_VERSION;
     let target = file_path(dir);
     loop {
-        match shared_file::write_json_within(&target, &*file, max_bytes) {
+        match write_limited(&target, file) {
             Ok(()) => return Ok(()),
-            Err(err) if err.kind() == std::io::ErrorKind::StorageFull => {
+            Err(shared_file::WriteError::LimitExceeded) => {
                 if !drop_oldest(file, keep) {
                     return shared_file::write_json(&target, &*file);
                 }
             }
-            Err(err) => return Err(err),
+            Err(shared_file::WriteError::Io(err)) => return Err(err),
         }
     }
 }
@@ -863,6 +874,36 @@ mod tests {
         assert!(load(dir.path(), "/books/249.epub", "", "").is_some());
         assert!(load(dir.path(), "/books/000.epub", "", "").is_some());
         assert!(load(dir.path(), "/books/001.epub", "", "").is_none());
+    }
+
+    #[test]
+    fn os_storage_full_does_not_drop_older_books_or_overwrite_existing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        save(dir.path(), entry("/books/old.epub", "2026-01-01T00:00:00Z")).unwrap();
+        let original = fs::read(file_path(dir.path())).unwrap();
+
+        let mut file = StateFile::default();
+        file.books.insert(
+            "/books/old.epub".to_string(),
+            entry("/books/old.epub", "2026-01-01T00:00:00Z"),
+        );
+        file.books.insert(
+            "/books/new.epub".to_string(),
+            entry("/books/new.epub", "2026-01-02T00:00:00Z"),
+        );
+
+        let err = write_within_with(dir.path(), &mut file, "/books/new.epub", |_, _| {
+            Err(shared_file::WriteError::Io(std::io::Error::new(
+                std::io::ErrorKind::StorageFull,
+                "no space left on device",
+            )))
+        })
+        .unwrap_err();
+
+        assert_eq!(err.kind(), std::io::ErrorKind::StorageFull);
+        assert!(file.books.contains_key("/books/old.epub"));
+        assert!(file.books.contains_key("/books/new.epub"));
+        assert_eq!(fs::read(file_path(dir.path())).unwrap(), original);
     }
 
     #[test]
