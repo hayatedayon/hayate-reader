@@ -3505,11 +3505,12 @@ describe("the reading log", () => {
     })()`);
     try {
       await openFile(file, title);
-      await waitFor(page, PAGES_COUNTED, { timeoutMs: 20_000 });
+      await page.evaluate("document.fonts.ready.then(() => true)");
+      await waitFor(page, `${PAGES_COUNTED} && ${inVisibleFrame("doc.fonts.status === 'loaded'")}`, { timeoutMs: 20_000 });
       await page.evaluate("window.dispatchEvent(new Event('blur'))");
       for (let i = 0; i < 5; i++) {
         if (i > 0) await page.evaluate("window.e2eReadingNow += 2500");
-        await turn("ArrowRight");
+        await turn("PageDown");
       }
     } finally {
       await page.evaluate(`(() => {
@@ -4011,13 +4012,14 @@ describe("reading a comic as one column", () => {
     // ← → は横にはみ出している間は横へ動かす
     const left = await page.evaluate(`${host}.scrollLeft`);
     await pressKey("ArrowRight");
-    expect(await page.evaluate(`${host}.scrollLeft`)).toBeGreaterThan(left);
+    await waitFor(page, `${host}.scrollLeft > ${left}`);
     await pressKey("+");
     await waitFor(page, `document.querySelector('.page-zoom-percent')?.textContent === '250%'`);
     await pressKey("0");
     await waitFor(page, `document.querySelector('.page-zoom-controls') === null`);
     expect(await page.evaluate(`parseFloat(document.querySelector('.scroll-track').style.width)`)).toBeCloseTo(width, 0);
-    expect(await page.evaluate(`${host}.scrollLeft`)).toBe(0);
+    // 操作部が消えた後も、WebView2 ではトラックの幅と横スクロールが次の描画で確定する。
+    await waitFor(page, `${host}.scrollLeft === 0 && ${host}.scrollWidth === ${width}`);
     // ホイールはスクロール (ページ送りにはしない)
     await wheel({ deltaY: 300 });
     await waitFor(page, `${host}.scrollTop === 300`);
