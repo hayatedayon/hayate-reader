@@ -201,7 +201,7 @@ export function useChapterDisplay(ctxRef: React.RefObject<ChapterDisplayContext>
 
       // iframe はすべてビューのもの。古いものを手放す
       ctx.setIframes([]);
-      views.dropStale(layout, fresh);
+      views.dropStale(layout, fresh, true);
 
       ctx.ensureMeasurement(layoutKey, book.writingMode, textPaneWidth, containerHeight, textPanes === 2 ? "left" : "single");
 

@@ -168,6 +168,28 @@ describe("buildReflowView", () => {
     expect(revoked.sort()).toEqual(blobs.slice(0, 2).sort());
   });
 
+  it.each([0, 1])("waits for both panes when pane %i loads first", async (first) => {
+    vi.useFakeTimers();
+    const ctx = { ...context("ltr"), onViewReady: vi.fn() };
+    const view = buildReflowView(chapter, 0, layout(2), ctx);
+    view.onReady = vi.fn();
+    try {
+      view.iframes[first].dispatchEvent(new Event("load"));
+      await vi.advanceTimersByTimeAsync(100);
+      expect(view.ready).toBe(false);
+      expect(view.onReady).not.toHaveBeenCalled();
+
+      view.iframes[1 - first].dispatchEvent(new Event("load"));
+      await vi.advanceTimersByTimeAsync(100);
+      expect(view.ready).toBe(true);
+      expect(view.onReady).toHaveBeenCalledOnce();
+      expect(ctx.onViewReady).toHaveBeenCalledOnce();
+    } finally {
+      destroyView(view);
+      vi.useRealTimers();
+    }
+  });
+
   it("puts a chapter of one picture alone across the whole width", () => {
     const pictures = { ...chapter, content: `<html><body><img src="book-resource://localhost/t/a.png"/></body></html>` };
     const spread = layout(2);

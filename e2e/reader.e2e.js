@@ -2885,6 +2885,8 @@ describe("reopening a Japanese horizontal book", () => {
     test(`opens ${name} where it was left, on a page that starts in the middle of a paragraph`, async () => {
       await open("horizontalJa");
       await choosePages(button);
+      // ページ数は組み直す前の値も残る。選んだ表示になってからページを送る。
+      await waitFor(page, `(${WHERE}).then((where) => where?.panes === ${panes})`);
       await waitFor(page, `${PAGES_COUNTED}`, { timeoutMs: 20_000 });
       let where = null;
       for (let i = 0; i < 30 && !(where?.midParagraph && (await currentPage()) >= 3); i++) {
@@ -4376,11 +4378,20 @@ describe("fullscreen reading", () => {
     await open("horizontal");
     const originalHeight = await page.evaluate(`document.querySelector('.epub-content').clientHeight`);
     const originalFrame = `window.e2eBeforeFullscreen`;
-    await page.evaluate(`${originalFrame} = document.querySelector('.epub-content iframe:not([style*="visibility: hidden"])')`);
 
     // Xvfb has no window manager. Stub only the native fullscreen calls so the
     // real webview has to resize and repaginate even when its viewport stays the same.
     await page.evaluate(`(() => {
+      const content = document.querySelector('.epub-content');
+      const visibleView = () => [...content.querySelectorAll('[data-chapter-view]')]
+        .find((row) => getComputedStyle(row).visibility === 'visible');
+      ${originalFrame} = visibleView().querySelector('iframe');
+      window.e2eFullscreenWentBlank = false;
+      const observer = new MutationObserver(() => {
+        if (!visibleView()) window.e2eFullscreenWentBlank = true;
+      });
+      observer.observe(content, { subtree: true, childList: true, attributes: true, attributeFilter: ['style'] });
+
       const tauri = window.__TAURI_INTERNALS__;
       const invoke = tauri.invoke;
       let fullscreen = false;
@@ -4392,7 +4403,12 @@ describe("fullscreen reading", () => {
         }
         return invoke.call(tauri, cmd, args, options);
       };
-      window.e2eRestoreFullscreen = () => { tauri.invoke = invoke; };
+      window.e2eRestoreFullscreen = () => {
+        tauri.invoke = invoke;
+        observer.disconnect();
+        delete ${originalFrame};
+        delete window.e2eFullscreenWentBlank;
+      };
     })()`);
 
     try {
@@ -4406,6 +4422,7 @@ describe("fullscreen reading", () => {
       await waitFor(page, `[...document.querySelectorAll('.epub-content iframe')].some((frame) =>
         frame !== ${originalFrame} && getComputedStyle(frame).visibility !== 'hidden' &&
         frame.getBoundingClientRect().height > ${originalHeight})`);
+      expect(await page.evaluate(`window.e2eFullscreenWentBlank`)).toBe(false);
       await waitFor(page, `document.querySelector('.toolbar.idle') !== null`);
       const screenshots = path.join(RUN_DIR, "screenshots");
       mkdirSync(screenshots, { recursive: true });
@@ -4421,7 +4438,7 @@ describe("fullscreen reading", () => {
       await press(page, "Escape");
       await waitFor(page, `document.querySelector('.epub-content').clientHeight === ${originalHeight}`);
     } finally {
-      await page.evaluate(`window.e2eRestoreFullscreen(); delete window.e2eRestoreFullscreen; delete ${originalFrame}`);
+      await page.evaluate(`window.e2eRestoreFullscreen(); delete window.e2eRestoreFullscreen`);
     }
   });
 });

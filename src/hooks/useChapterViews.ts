@@ -291,6 +291,9 @@ export function useChapterViews(ctxRef: React.RefObject<ChapterViewsContext>) {
         view.row.style.zIndex = "0";
         view.row.style.visibility = "";
         visibleViewRef.current = view;
+        if (previous && previous !== view && viewsRef.current.get(previous.chapterIndex) !== previous) {
+          discardView(previous);
+        }
         requestAnimationFrame(() => {
           requestAnimationFrame(() => {
             // この 2 つのフレームは、届くまで長くかかることがある。ウィンドウが
@@ -320,20 +323,26 @@ export function useChapterViews(ctxRef: React.RefObject<ChapterViewsContext>) {
   );
 
   /**
-   * 古いレイアウトのビューをすべて消す。`fresh` (設定が変わった) ならすべて、そうでなければ
-   * 別のレイアウトのために組んだもの。入れ物の中のビューでないものも消す。
+   * 古いレイアウトのビューをすべて消す。`fresh` なら同じレイアウトのものも作り直す。
+   * ページを組み直す間は、画面にあるビューを登録から外し、差し替えまで表示しておく。
    */
   const dropStale = useCallback(
-    (layout: ReflowLayout, fresh: boolean) => {
-      if (fresh) discardAllViews();
+    (layout: ReflowLayout, fresh: boolean, keepVisible: boolean = false) => {
+      const visible = visibleViewRef.current;
+      if (!keepVisible && visible) discardView(visible);
       viewsRef.current.forEach((view) => {
-        if (view.viewKey !== layout.viewKey) discardView(view);
+        if (!fresh && view.viewKey === layout.viewKey) return;
+        if (view === visible && keepVisible) {
+          viewsRef.current.delete(view.chapterIndex);
+        } else {
+          discardView(view);
+        }
       });
       Array.from(layout.container.children).forEach((el) => {
         if (!(el instanceof HTMLElement) || el.dataset.chapterView === undefined) el.remove();
       });
     },
-    [discardAllViews, discardView]
+    [discardView]
   );
 
   /** `start` から始まる、今のレイアウトの用意できたビュー (あれば)。 */
@@ -371,7 +380,8 @@ export function useChapterViews(ctxRef: React.RefObject<ChapterViewsContext>) {
     wantedViewsRef.current = [];
     loadingViewsRef.current.clear();
     discardAllViews();
-  }, [discardAllViews]);
+    if (visibleViewRef.current) discardView(visibleViewRef.current);
+  }, [discardAllViews, discardView]);
 
   return {
     getReflowLayout,

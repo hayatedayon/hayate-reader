@@ -19,7 +19,7 @@ import { buildChapterHtml, type ChapterHtmlOptions, type PaneSide } from "./chap
 import { chapterIsImageOnly, externalizeImages } from "./content";
 import { isViewableImageSource, isZoomableSize } from "./imageZoom";
 import { pointInFrame } from "./framePoint";
-import { applyPageTransform, calculateTotalPages } from "./pagination";
+import { calculateTotalPages } from "./pagination";
 import { fitViewportToPixels, getPageSpread } from "./rendition";
 import type { Block } from "./pageZoom";
 import type {
@@ -119,9 +119,9 @@ export const createChapterIframe = (
   const iframe = createChapterIframeFromUrl(chapter.href, blobUrl);
   iframeBlobUrls.set(iframe, blobUrl);
   if (onLoad) {
-    iframe.onload = () => {
+    iframe.addEventListener("load", () => {
       void afterLoad(iframe).then(() => onLoad(iframe));
-    };
+    }, { once: true });
   }
 
   return iframe;
@@ -269,10 +269,6 @@ export const buildReflowView = (
     pane.style.height = "100%";
     pane.style.flex = "0 0 auto";
     pane.style.overflow = "hidden";
-    // 文書は最初のページで読み込まれる。求めるページを動かして見せるまで、枠は見えない所に
-    // 置いておく
-    pane.style.visibility = "hidden";
-
     const iframe = createChapterIframe(chapter, settings, writingMode, {
       imageOnly,
       forceWritingMode,
@@ -280,14 +276,14 @@ export const buildReflowView = (
       paneWidth,
       language,
       onLoad: (frame) => {
-        if (view.discarded) return;
+        if (view.discarded || view.ready) return;
         if (paneIndex === 0) {
           view.totalPages = calculateTotalPages(frame, writingMode);
-          view.ready = true;
         }
-        applyPageTransform(frame, view.page + paneIndex, writingMode);
-        pane.style.visibility = "";
-        if (paneIndex === 0) {
+        // 先に読み込めた片側だけを出さない。両方を求めるページに移すのは showView に任せる。
+        view.loaded += 1;
+        if (view.loaded === view.paneCount) {
+          view.ready = true;
           view.onReady?.();
           ctx.onViewReady();
         }
