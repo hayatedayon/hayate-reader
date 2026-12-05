@@ -37,8 +37,10 @@
   /* background: rgba(255, 0, 0, 0.2); */
 }
 
-.fullscreen-reading .nav-zone {
-  z-index: 55;
+@media not (prefers-contrast: more) {
+  .fullscreen-reading .nav-zone {
+    z-index: 55;
+  }
 }
 
 /* ホバーの効果は付けない。読んでいる間は気が散る */

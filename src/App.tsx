@@ -254,7 +254,7 @@ function App() {
    * 選んだ文字か、クリックしたマーカーのそばのメニュー。開いたページのもので、
    * ページをめくると消える
    */
-  const pageKey = `${bookPath}:${currentChapterIndex}:${currentPageInChapter}`;
+  const pageKey = `${bookPath}:${currentChapterIndex}:${currentPageInChapter}:${isFullscreen}`;
   const [menu, setMenu] = useState<{
     rect: DOMRect;
     page: string;
@@ -292,6 +292,18 @@ function App() {
   const [footnote, setFootnote] = useState<{ rect: DOMRect; page: string; note: Footnote | null } | null>(null);
   const footnoteOpen = !!footnote && footnote.page === pageKey;
   const footnoteSeqRef = useRef(0);
+  const [popupFullscreen, setPopupFullscreen] = useState(isFullscreen);
+  if (popupFullscreen !== isFullscreen) {
+    setPopupFullscreen(isFullscreen);
+    setMenu(null);
+    setFootnote(null);
+  }
+  // 全画面を切り替えると、ページ番号が同じでも選択範囲の座標が動く。
+  useLayoutEffect(() => {
+    footnoteSeqRef.current += 1;
+    dropSelection();
+  }, [isFullscreen, dropSelection]);
+
   const closeFootnote = useCallback(() => {
     footnoteSeqRef.current += 1;
     setFootnote(null);

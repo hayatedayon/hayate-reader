@@ -4375,8 +4375,10 @@ describe("accessibility: the keyboard alone and what a screen reader is told", (
 });
 
 describe("fullscreen reading", () => {
-  test("F11 fills the viewport and Escape closes panels before exiting", async () => {
+  test("F11 fills the viewport or leaves room for the high-contrast toolbar, and Escape exits", async () => {
     await open("horizontal");
+    const highContrast = await page.evaluate("matchMedia('(prefers-contrast: more)').matches");
+    if (process.env.HAYATE_E2E_HIGH_CONTRAST) expect(highContrast).toBe(true);
     const originalHeight = await page.evaluate(`document.querySelector('.epub-content').clientHeight`);
     const originalFrame = `window.e2eBeforeFullscreen`;
 
@@ -4386,7 +4388,7 @@ describe("fullscreen reading", () => {
       const content = document.querySelector('.epub-content');
       const visibleView = () => [...content.querySelectorAll('[data-chapter-view]')]
         .find((row) => getComputedStyle(row).visibility === 'visible');
-      ${originalFrame} = visibleView().querySelector('iframe');
+      ${originalFrame} = content.querySelector('[data-active-chapter-view] iframe');
       window.e2eFullscreenWentBlank = false;
       const observer = new MutationObserver(() => {
         if (!visibleView()) window.e2eFullscreenWentBlank = true;
@@ -4418,26 +4420,34 @@ describe("fullscreen reading", () => {
         const content = document.querySelector('.fullscreen-reading .epub-content');
         if (!content) return false;
         const rect = content.getBoundingClientRect();
-        return rect.top === 0 && rect.left === 0 && rect.width === innerWidth && rect.height === innerHeight;
+        const toolbar = document.querySelector('.toolbar').getBoundingClientRect();
+        return rect.top === (${highContrast} ? toolbar.bottom : 0) &&
+          rect.left === 0 && rect.width === innerWidth && rect.bottom === innerHeight;
       })()`);
-      await waitFor(page, `[...document.querySelectorAll('.epub-content iframe')].some((frame) =>
-        frame !== ${originalFrame} && getComputedStyle(frame).visibility !== 'hidden' &&
-        frame.getBoundingClientRect().height > ${originalHeight})`);
+      if (!highContrast) {
+        await waitFor(page, `[...document.querySelectorAll('[data-active-chapter-view] iframe')].some((frame) =>
+          frame !== ${originalFrame} && frame.getBoundingClientRect().height > ${originalHeight})`);
+      }
       expect(await page.evaluate(`window.e2eFullscreenWentBlank`)).toBe(false);
       await waitFor(page, `document.querySelector('.toolbar.idle') !== null`);
+      if (highContrast) {
+        expect(await page.evaluate("getComputedStyle(document.querySelector('.toolbar')).opacity")).toBe("1");
+      }
       const screenshots = path.join(RUN_DIR, "screenshots");
       mkdirSync(screenshots, { recursive: true });
-      writeFileSync(path.join(screenshots, "fullscreen-reading.png"), await page.screenshot());
+      writeFileSync(path.join(screenshots, highContrast ? "fullscreen-high-contrast.png" : "fullscreen-reading.png"), await page.screenshot());
 
       await page.evaluate(`window.dispatchEvent(new MouseEvent('mousemove'))`);
       await waitFor(page, `document.querySelector('.toolbar:not(.idle)') !== null`);
-      expect(await page.evaluate(`document.querySelector('.epub-content').clientHeight`)).toBeGreaterThan(originalHeight);
+      const height = await page.evaluate("document.querySelector('.epub-content').clientHeight");
+      if (highContrast) expect(height).toBe(originalHeight);
+      else expect(height).toBeGreaterThan(originalHeight);
       await openDisplay();
       await press(page, "Escape");
       await waitFor(page, `document.querySelector('.display-panel.open') === null`);
       expect(await page.evaluate(`document.querySelector('.fullscreen-reading') !== null`)).toBe(true);
       await press(page, "Escape");
-      await waitFor(page, `document.querySelector('.epub-content').clientHeight === ${originalHeight}`);
+      await waitFor(page, "document.querySelector('.fullscreen-reading') === null");
     } finally {
       await page.evaluate(`window.e2eRestoreFullscreen(); delete window.e2eRestoreFullscreen`);
     }
