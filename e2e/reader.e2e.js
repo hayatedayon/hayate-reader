@@ -132,6 +132,23 @@ async function clickReadingElement(selector) {
   await clickAt(page, point.x, point.y);
 }
 
+/** 操作領域の真ん中から、指定した距離だけドラッグする。 */
+function dragPage(dx, dy) {
+  return page.evaluate(`(() => {
+    const zone = document.querySelector('.nav-zone-right');
+    const rect = zone.getBoundingClientRect();
+    const x = rect.left + rect.width / 2;
+    const y = rect.top + rect.height / 2;
+    const mouse = (type, fraction) => new MouseEvent(type, {
+      button: 0, clientX: x + ${dx} * fraction, clientY: y + ${dy} * fraction, bubbles: true, cancelable: true,
+    });
+    zone.dispatchEvent(mouse('mousedown', 0));
+    for (const fraction of [0.2, 1]) window.dispatchEvent(mouse('mousemove', fraction));
+    window.dispatchEvent(mouse('mouseup', 1));
+    zone.dispatchEvent(mouse('click', 1));
+  })()`);
+}
+
 /** 挿絵のある章をめくり、挿絵を押せるページと点を探す。 */
 async function findIllustrationPoint(selector, naturalWidth, nextKey) {
   const loaded = inVisibleFrame(`doc.querySelector(${js(selector)})?.naturalWidth === ${naturalWidth}`);
@@ -3608,16 +3625,20 @@ describe("zooming a comic page", () => {
     await waitFor(page, `document.querySelector('.page-zoom-controls') === null`);
     expect(await transform()).toBe("");
     // 画像をクリックしても拡大表示は開かず、ページをめくる (右綴じの本は左が次)
-    await clickAt(page, 450, 400);
+    await click(page, ".nav-zone-left");
     await waitFor(page, `${titles}.join() === '2'`);
     expect(await page.evaluate(`document.querySelector('.image-viewer') === null`)).toBe(true);
   });
 
   test("zooms with Ctrl+wheel towards the pointer, and the plain wheel turns the page when not zoomed", async () => {
     await openSingle("comic");
-    await wheel({ deltaY: -400, ctrlKey: true, clientX: 600, clientY: 400 });
+    const center = await page.evaluate(`(() => {
+      const { left, top, width, height } = document.querySelector('.epub-content').getBoundingClientRect();
+      return { clientX: left + width / 2, clientY: top + height / 2 };
+    })()`);
+    await wheel({ deltaY: -400, ctrlKey: true, ...center });
     await waitFor(page, `document.querySelector('.page-zoom-percent')?.textContent === '200%'`);
-    await wheel({ deltaY: 400, ctrlKey: true, clientX: 600, clientY: 400 });
+    await wheel({ deltaY: 400, ctrlKey: true, ...center });
     await waitFor(page, `document.querySelector('.page-zoom-controls') === null`);
     await wheel({ deltaY: 300 });
     await waitFor(page, `${titles}.join() === '2'`);
@@ -3698,16 +3719,7 @@ describe("zooming a comic page", () => {
     for (let i = 0; i < 6; i++) await pressKey("+");
     await waitFor(page, `document.querySelector('.viewer-container.pannable') !== null`);
     const before = await offsetOf();
-    await page.evaluate(`(() => {
-      const zone = document.querySelector('.nav-zone-right');
-      zone.dispatchEvent(new MouseEvent('mousedown', { button: 0, clientX: 600, clientY: 400, bubbles: true, cancelable: true }));
-      for (const [x, y] of [[580, 390], [520, 350], [500, 300]]) {
-        window.dispatchEvent(new MouseEvent('mousemove', { clientX: x, clientY: y, bubbles: true }));
-      }
-      window.dispatchEvent(new MouseEvent('mouseup', { clientX: 500, clientY: 300, bubbles: true }));
-      zone.dispatchEvent(new MouseEvent('click', { clientX: 500, clientY: 300, bubbles: true }));
-      return true;
-    })()`);
+    await dragPage(-100, -100);
     const after = await offsetOf();
     expect(after.x).toBeCloseTo(before.x - 100, 0);
     expect(after.y).toBeCloseTo(before.y - 100, 0);
@@ -3788,8 +3800,9 @@ describe("fitting a comic page to the width", () => {
 
     // ホイールも見える部分を動かし、下の端でめくる
     const before = await offsetY();
+    const beforeTransform = await page.evaluate(`${visibleRow}?.style.transform`);
     await page.evaluate(`window.dispatchEvent(new WheelEvent('wheel', { deltaY: 200, bubbles: true, cancelable: true })); true`);
-    await waitFor(page, `${visibleRow}?.style.transform !== ''`);
+    await waitFor(page, `${visibleRow}?.style.transform !== ${js(beforeTransform)} && ${titles}.join() === '3'`);
     expect(await offsetY()).toBeLessThan(before);
     expect(await page.evaluate(`${titles}.join()`)).toBe("3");
 
@@ -3877,6 +3890,8 @@ describe("reading a comic as one column", () => {
   const host = `document.querySelector('.scroll-view')`;
   const mountedPages = () => page.evaluate(`[...document.querySelectorAll('.scroll-page')].map((el) => Number(el.dataset.page))`);
   const scrollTop = () => page.evaluate(`${host}?.scrollTop ?? -1`);
+  // scrollTop は整数に丸められるので、1 画素ほどの誤差は見る。
+  const waitForScrollTop = (top) => waitFor(page, `Math.abs(${host}.scrollTop - ${top}) <= 1.5`);
   const pressKey = (key) => press(page, key, { selector: "body" });
   const scrollButton = ".display-panel.open .fixed-view-switcher .mode-button:nth-child(3)";
   const fitButton = ".display-panel.open .fixed-view-switcher .mode-button:nth-child(1)";
@@ -3918,24 +3933,24 @@ describe("reading a comic as one column", () => {
     expect(await currentPage()).toBe(1);
     expect(await totalPages()).toBe(COLUMN_PAGES);
 
-    // ↓ と Space は窓の 0.9 倍ぶん動く。右綴じの本の ← も次 (下へ) なので同じ
+    // ↓ と、右綴じの本の ← はどちらも窓の 0.9 倍ぶん下へ動く。
     await pressKey("ArrowDown");
-    // scrollTop は整数に丸められるので、1 画素ほどの誤差は見る
-    const near = (actual, wanted) => expect(Math.abs(actual - wanted)).toBeLessThanOrEqual(1.5);
-    near(await scrollTop(), height * 0.9);
+    await waitForScrollTop(height * 0.9);
     await pressKey("ArrowLeft");
-    near(await scrollTop(), height * 1.8);
-    // 窓の真ん中の線が 2 ページ目に入るまでは 1 ページ目。入ったら 2
-    expect(height * 1.8 + height / 2).toBeLessThan(pageHeight);
-    expect(await currentPage()).toBe(1);
-    await pressKey("ArrowDown");
-    await waitFor(page, `${PAGE_LABELS}.current === 2`);
+    await waitForScrollTop(height * 1.8);
     await pressKey("ArrowUp");
-    await waitFor(page, `${PAGE_LABELS}.current === 1`);
+    await waitForScrollTop(height * 0.9);
 
-    // しおりは今のページ (2 ページ目まで進めて挟む)
-    for (let i = 0; i < 2; i++) await pressKey("ArrowDown");
+    // 窓の真ん中がページ境界を越えたら番号が変わる。境界までのページ送り回数は窓の寸法で変わる。
+    const boundary = pageHeight - height / 2;
+    await page.evaluate(`${host}.scrollTop = ${boundary - 8}`);
+    await waitForScrollTop(boundary - 8);
+    await waitFor(page, `${PAGE_LABELS}.current === 1`);
+    await page.evaluate(`${host}.scrollTop = ${boundary + 8}`);
+    await waitForScrollTop(boundary + 8);
     await waitFor(page, `${PAGE_LABELS}.current === 2`);
+
+    // しおりは今のページに挟む。
     await pressKey("b");
     await savedMarksAt(file, "bookmarks", (marks) => marks.some((mark) => mark.chapterIndex === 1));
 
@@ -4018,17 +4033,10 @@ describe("reading a comic as one column", () => {
     await waitFor(page, `${host}.scrollLeft === 0 && ${host}.scrollWidth === ${width}`);
     // ホイールはスクロール (ページ送りにはしない)
     await wheel({ deltaY: 300 });
-    await waitFor(page, `${host}.scrollTop === 300`);
+    await waitForScrollTop(300);
     // ドラッグでも動く
-    await page.evaluate(`(() => {
-      const zone = document.querySelector('.nav-zone-right');
-      zone.dispatchEvent(new MouseEvent('mousedown', { button: 0, clientX: 600, clientY: 400, bubbles: true, cancelable: true }));
-      for (const [x, y] of [[600, 380], [600, 300]]) window.dispatchEvent(new MouseEvent('mousemove', { clientX: x, clientY: y, bubbles: true }));
-      window.dispatchEvent(new MouseEvent('mouseup', { clientX: 600, clientY: 300, bubbles: true }));
-      zone.dispatchEvent(new MouseEvent('click', { clientX: 600, clientY: 300, bubbles: true }));
-      return true;
-    })()`);
-    expect(await scrollTop()).toBe(400);
+    await dragPage(0, -100);
+    await waitForScrollTop(400);
     await backToFit();
   });
 
@@ -4047,7 +4055,7 @@ describe("reading a comic as one column", () => {
     expect(await page.evaluate(`!!document.querySelector('.next-volume')`)).toBe(false);
     // → は左から右の本の次 (下へ)
     await pressKey("ArrowRight");
-    expect(await scrollTop()).toBeGreaterThan(0);
+    await waitFor(page, `${host}.scrollTop > 0`);
     await pressKey("End");
     await waitFor(page, `${PAGE_LABELS}.current === ${FIXTURE_BOOKS.comicLeft.pages}`);
     await waitFor(page, `document.querySelector('.next-volume .primary-button')?.textContent.includes(${js(FIXTURE_BOOKS.aozora.title)})`);
