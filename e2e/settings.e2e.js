@@ -10,7 +10,7 @@ import {
   startApp,
   stopApp,
 } from "../scripts/agent/app.js";
-import { click, fill, waitFor } from "../scripts/agent/page.js";
+import { click, fill, waitFor, waitForBookView } from "../scripts/agent/page.js";
 
 let page;
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -67,13 +67,13 @@ async function killAndRestart(options = {}) {
   await closing;
   await startApp({ keepData: true, ...options });
   page = await connectApp();
-  await waitFor(page, `document.querySelector('.app') !== null`);
+  if (options.book) await waitForBookView(page, { minTextLength: 51 });
 }
 
 beforeAll(async () => {
   await startApp({ fixture: true, book: "horizontal" });
   page = await connectApp();
-  await waitFor(page, `document.querySelector('.epub-content-visible') !== null`);
+  await waitForBookView(page, { minTextLength: 51 });
 }, 20 * 60_000);
 afterAll(async () => {
   await page?.close().catch(() => {});
@@ -114,7 +114,6 @@ describe("the settings of this computer survive a forced exit", () => {
     await waitFor(page, `document.querySelector('.viewer-container.vertical') !== null`);
     await waitForBookSettings((books) => Object.values(books).some((book) => book.writingMode === "vertical"));
     await killAndRestart({ book: "horizontal" });
-    await waitFor(page, `document.querySelector('.epub-content-visible') !== null`);
     // 横書きの見本の本を縦書きにして覚えていたので、開き直しても縦書き
     expect(await page.evaluate(`document.querySelector('.viewer-container.vertical') !== null`)).toBe(true);
     const books = readJson(BOOK_SETTINGS_FILE).books;
@@ -153,7 +152,7 @@ describe("the settings of the books do not run out", () => {
 
     await startApp({ keepData: true, book: "horizontal" });
     page = await connectApp();
-    await waitFor(page, `document.querySelector('.epub-content-visible') !== null`);
+    await waitForBookView(page, { minTextLength: 51 });
     expect(await page.evaluate(`document.querySelector('.viewer-container.vertical') !== null`)).toBe(true);
 
     // 1 冊の選択を変えても、ほかの 1 万 9,999 冊は残る
