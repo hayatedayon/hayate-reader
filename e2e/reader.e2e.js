@@ -2576,8 +2576,7 @@ describe("comic archive", () => {
 describe("fixed-layout pages on whole pixels", () => {
   // ページの大きさが小数だと、iframe は丸められるのに中の body は小数の幅で縮小され、最後の 1 列が
   // 塗り切れずに背景が線に見える (端の暗い漫画の見開きの真ん中に明るい縦線が出た)
-  const visibleGeometry = `[...document.querySelectorAll('.epub-content iframe')]
-    .filter((f) => getComputedStyle(f).visibility !== 'hidden')
+  const visibleGeometry = `[...document.querySelectorAll('.epub-content [data-active-chapter-view] iframe')]
     .map((f) => {
       const r = f.getBoundingClientRect();
       const b = f.contentDocument.body.getBoundingClientRect();
@@ -2603,8 +2602,8 @@ describe("fixed-layout pages on whole pixels", () => {
     await choosePages(SPREAD_BUTTON);
     await waitFor(
       page,
-      `[...document.querySelectorAll('.epub-content iframe')]
-        .some((f) => !window.e2eFramesBefore?.has(f) && getComputedStyle(f).visibility !== 'hidden'
+      `[...document.querySelectorAll('.epub-content [data-active-chapter-view] iframe')]
+        .some((f) => !window.e2eFramesBefore?.has(f)
           && f.contentDocument?.readyState === 'complete')`,
     );
     await press(page, "ArrowLeft", { selector: "body" });
@@ -2756,24 +2755,29 @@ describe("shifting fixed-layout spreads", () => {
 });
 
 describe("comic in a zip", () => {
-  const titles = `[...document.querySelectorAll('.epub-content iframe')]
-    .filter((f) => getComputedStyle(f).visibility !== 'hidden')
-    .map((f) => f.contentDocument.title)`;
+  const frames = "[...document.querySelectorAll('.epub-content [data-active-chapter-view] iframe')]";
+  const titles = `${frames}.map((f) => f.contentDocument.title)`;
+  const images = `${frames}.flatMap((f) => [...(f.contentDocument?.images ?? [])])
+    .map((img) => ({ src: img.getAttribute('src'), loaded: img.complete && img.naturalWidth > 0 }))`;
+  const loadedPage = (number) => `(() => {
+    const frames = ${frames};
+    if (frames.length !== 1 || frames[0].contentDocument?.title !== ${js(number)}) return false;
+    const [image] = frames[0].contentDocument.images;
+    return image?.complete && image.naturalWidth > 0;
+  })()`;
 
   test("opens a zip of pictures only as a comic, in order, turning right to left, named by the zip", async () => {
     await open("comicZip");
     await choosePages(SINGLE_BUTTON);
-    await waitFor(page, `${VISIBLE_IMAGES}.length === 1 && ${VISIBLE_IMAGES}.every((image) => image.loaded)`);
-    expect(await page.evaluate(titles)).toEqual(["1"]);
-    const [first] = await page.evaluate(VISIBLE_IMAGES);
+    await waitFor(page, loadedPage("1"));
+    const [first] = await page.evaluate(images);
     expect(first.src).toMatch(RESOURCE_URL);
     expect(await totalPages()).toBe(FIXTURE_BOOKS.comicZip.pages);
     // p7, p8, p9, p10 の順 (p10 は p7 の後ろ。名前を数として並べる)。右から左へ送る
     expect(await turn("ArrowLeft")).toBe(2);
     expect(await turn("ArrowLeft")).toBe(3);
     expect(await turn("ArrowLeft")).toBe(4);
-    await waitFor(page, `${titles}.join() === '4'`);
-    await waitFor(page, `${VISIBLE_IMAGES}.every((image) => image.loaded)`);
+    await waitFor(page, loadedPage("4"));
     // 戻れる
     expect(await turn("ArrowRight")).toBe(3);
     // 画像には、縦や横に変える文字が無い
@@ -2783,8 +2787,7 @@ describe("comic in a zip", () => {
   test("opens a zip of pictures with a plain description text as a comic too", async () => {
     await open("comicZipNote");
     await choosePages(SINGLE_BUTTON);
-    expect(await page.evaluate(titles)).toEqual(["1"]);
-    await waitFor(page, `${VISIBLE_IMAGES}.every((image) => image.loaded)`);
+    await waitFor(page, loadedPage("1"));
     expect(await totalPages()).toBe(FIXTURE_BOOKS.comicZipNote.pages);
     expect(await page.evaluate(`document.querySelector('.error-message')`)).toBeNull();
   });
@@ -2792,8 +2795,7 @@ describe("comic in a zip", () => {
   test("opens ten pictures with two plain descriptions as a comic", async () => {
     await open("comicZipNotes");
     await choosePages(SINGLE_BUTTON);
-    await waitFor(page, `${VISIBLE_IMAGES}.length === 1 && ${VISIBLE_IMAGES}.every((image) => image.loaded)`);
-    expect(await page.evaluate(titles)).toEqual(["1"]);
+    await waitFor(page, loadedPage("1"));
     expect(await totalPages()).toBe(FIXTURE_BOOKS.comicZipNotes.pages);
     expect(await turn("ArrowLeft")).toBe(2);
     expect(await page.evaluate(`document.querySelector('.error-message')`)).toBeNull();
@@ -2802,8 +2804,7 @@ describe("comic in a zip", () => {
   test("reverses an image ZIP's page turns, keeps the page and remembers the direction per book", async () => {
     const rtl = ".display-panel.open .page-direction-switcher button:first-child";
     const ltr = ".display-panel.open .page-direction-switcher button:last-child";
-    const spreadTitles = `[...document.querySelectorAll('.epub-content iframe')]
-      .filter((f) => getComputedStyle(f).visibility !== 'hidden')
+    const spreadTitles = `${frames}
       .sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left)
       .map((f) => f.contentDocument.title)`;
     await open("comicZip");

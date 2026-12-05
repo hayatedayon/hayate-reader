@@ -59,6 +59,7 @@ export function useChapterViews(ctxRef: React.RefObject<ChapterViewsContext>) {
    * 今画面にあるビューと番号。画像の展開が済んだとき、最後に頼んだ差し替えだけが効くように
    */
   const visibleViewRef = useRef<ChapterView | null>(null);
+  const detachedViewsRef = useRef(new Set<ChapterView>());
   const swapSeqRef = useRef<number>(0);
   /**
    * 見えているビューの周りに欲しいビュー (近いものから)、章をまだ読み込んでいるもの、
@@ -143,6 +144,7 @@ export function useChapterViews(ctxRef: React.RefObject<ChapterViewsContext>) {
 
   const discardView = useCallback((view: ChapterView) => {
     destroyView(view);
+    detachedViewsRef.current.delete(view);
     if (viewsRef.current.get(view.chapterIndex) === view) viewsRef.current.delete(view.chapterIndex);
     if (pendingViewRef.current?.view === view) pendingViewRef.current = null;
     if (visibleViewRef.current === view) visibleViewRef.current = null;
@@ -150,7 +152,7 @@ export function useChapterViews(ctxRef: React.RefObject<ChapterViewsContext>) {
   }, []);
 
   const discardAllViews = useCallback(() => {
-    Array.from(viewsRef.current.values()).forEach(discardView);
+    [...viewsRef.current.values(), ...detachedViewsRef.current].forEach(discardView);
   }, [discardView]);
 
   /** `range` のビューを組んで登録する。 */
@@ -287,12 +289,16 @@ export function useChapterViews(ctxRef: React.RefObject<ChapterViewsContext>) {
       const previous = visibleViewRef.current;
       const reveal = () => {
         if (seq !== swapSeqRef.current || view.discarded) return;
-        if (previous && previous !== view && !previous.discarded) previous.row.style.zIndex = "1";
+        if (previous && previous !== view && !previous.discarded) {
+          previous.row.style.zIndex = "1";
+          delete previous.row.dataset.activeChapterView;
+        }
         view.row.style.zIndex = "0";
         view.row.style.visibility = "";
+        view.row.dataset.activeChapterView = "";
         visibleViewRef.current = view;
-        if (previous && previous !== view && viewsRef.current.get(previous.chapterIndex) !== previous) {
-          discardView(previous);
+        for (const detached of detachedViewsRef.current) {
+          if (detached !== previous) discardView(detached);
         }
         requestAnimationFrame(() => {
           requestAnimationFrame(() => {
@@ -304,6 +310,7 @@ export function useChapterViews(ctxRef: React.RefObject<ChapterViewsContext>) {
             // 後始末をしてよいのは、まだ今のものであるビューだけで、何かが
             // 待っているビューは残り物ではない。
             if (seq !== swapSeqRef.current || view.discarded) return;
+            detachedViewsRef.current.forEach(discardView);
             viewsRef.current.forEach((other) => {
               if (other === view || pendingViewRef.current?.view === other) return;
               other.row.style.visibility = "hidden";
@@ -328,12 +335,15 @@ export function useChapterViews(ctxRef: React.RefObject<ChapterViewsContext>) {
    */
   const dropStale = useCallback(
     (layout: ReflowLayout, fresh: boolean, keepVisible: boolean = false) => {
+      if (fresh || !keepVisible) wantedViewsRef.current = [];
+      if (!keepVisible) detachedViewsRef.current.forEach(discardView);
       const visible = visibleViewRef.current;
       if (!keepVisible && visible) discardView(visible);
       viewsRef.current.forEach((view) => {
         if (!fresh && view.viewKey === layout.viewKey) return;
         if (view === visible && keepVisible) {
           viewsRef.current.delete(view.chapterIndex);
+          detachedViewsRef.current.add(view);
         } else {
           discardView(view);
         }
@@ -377,11 +387,11 @@ export function useChapterViews(ctxRef: React.RefObject<ChapterViewsContext>) {
 
   /** すべてのビューと、組んでいる途中のすべてを忘れる (本を閉じたときなど)。 */
   const reset = useCallback(() => {
+    swapSeqRef.current += 1;
     wantedViewsRef.current = [];
     loadingViewsRef.current.clear();
     discardAllViews();
-    if (visibleViewRef.current) discardView(visibleViewRef.current);
-  }, [discardAllViews, discardView]);
+  }, [discardAllViews]);
 
   return {
     getReflowLayout,

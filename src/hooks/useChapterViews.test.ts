@@ -90,3 +90,37 @@ it("discards a spread loaded for the previous page direction", async () => {
   expect(result.current.readyView(0)).toBe(updated);
   result.current.reset();
 });
+
+it("keeps the previous view for two frames and cleans up views after an interrupted swap", () => {
+  const frames: FrameRequestCallback[] = [];
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => frames.push(callback));
+  const paint = () => frames.splice(0).forEach((callback) => callback(0));
+  const { result, build } = setup();
+  const views = result.current;
+  const first = build(false);
+  views.swapIn(first);
+
+  const replace = () => {
+    views.dropStale(views.getReflowLayout()!, true, true);
+    const view = build(false);
+    views.swapIn(view);
+    return view;
+  };
+  const second = replace();
+  expect(first.row.isConnected).toBe(true);
+  expect(second.row.hasAttribute("data-active-chapter-view")).toBe(true);
+  paint();
+  expect(first.row.isConnected).toBe(true);
+
+  const third = replace();
+  expect(first.row.isConnected).toBe(false);
+  paint();
+  expect(second.row.isConnected).toBe(true);
+  paint();
+  expect(second.row.isConnected).toBe(false);
+  expect(third.row.isConnected).toBe(true);
+  const fourth = replace();
+  views.reset();
+  expect(third.row.isConnected).toBe(false);
+  expect(fourth.row.isConnected).toBe(false);
+});
