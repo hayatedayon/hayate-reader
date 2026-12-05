@@ -215,6 +215,8 @@ test("the sidebar tabs in English sit in a 2x2 grid instead of leaving Search al
   await click(page, "header.toolbar .toolbar-left > button:nth-child(2)");
   await waitFor(page, "document.querySelector('.sidebar.open') !== null");
   try {
+    await page.evaluate("document.fonts.ready.then(() => true)");
+    await waitFor(page, "document.querySelector('.sidebar.open .sidebar-tabs.stacked') !== null");
     const rows = JSON.parse(
       await page.evaluate(`JSON.stringify([...document.querySelectorAll('.sidebar.open .sidebar-tab')].map((tab) => {
         const rect = tab.getBoundingClientRect();

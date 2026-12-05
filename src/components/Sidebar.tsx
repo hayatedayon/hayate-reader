@@ -438,11 +438,22 @@ export function Sidebar({
     };
     measure();
     if (typeof ResizeObserver === "undefined") return;
-    // 付け外しで各タブの大きさが変わっても、測った結果が同じなら大きさは元に戻るので、繰り返さない
-    const observer = new ResizeObserver(measure);
+    // 折り返しを測るためのクラスの付け外しは、ResizeObserver の通知中に行わない。
+    let frame: number | null = null;
+    const observer = new ResizeObserver(() => {
+      if (frame !== null) return;
+      frame = requestAnimationFrame(() => {
+        frame = null;
+        measure();
+      });
+    });
+    observer.observe(tabs);
     for (const item of Array.from(tabs.children)) observer.observe(item);
-    return () => observer.disconnect();
-  }, [language, bookmarks.length, highlights.length]);
+    return () => {
+      observer.disconnect();
+      if (frame !== null) cancelAnimationFrame(frame);
+    };
+  }, [isOpen, language, bookmarks.length, highlights.length]);
   useEffect(() => {
     if (!isOpen || tab !== "toc") return;
     tocRef.current?.querySelector(".toc-link.current")?.scrollIntoView({ block: "center" });
