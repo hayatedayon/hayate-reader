@@ -71,6 +71,16 @@ export function resolveLink(chapterHref: string, raw: string): PageLink | null {
 }
 
 /**
+ * すでに当たり判定で得た要素 `hit` がリンクなら、その行き先を返す。
+ * ホバー判定 (`views.ts` の `hoverTargetAt`) が同じ判定を共有できるように切り出している。
+ */
+export function pageLinkFromHit(hit: Element | null, chapterHref: string | null): PageLink | null {
+  const link = hit?.closest("a[href]");
+  if (!link || chapterHref === null) return null;
+  return resolveLink(chapterHref, link.getAttribute("href") ?? "");
+}
+
+/**
  * 画面のある点にあるリンクの行き先を、渡した iframe (画面のビュー) の中から探す。無ければ
  * null。`chapterHrefOf` は iframe が出す章を答える。リンクを探すだけで、何もしない。
  */
@@ -84,11 +94,8 @@ export function pageLinkAt(
     const box = iframe.getBoundingClientRect();
     if (clientX < box.left || clientX >= box.right || clientY < box.top || clientY >= box.bottom) continue;
     const at = pointInFrame(iframe, box, clientX, clientY);
-    const hit = iframe.contentDocument?.elementFromPoint(at.x, at.y);
-    const link = hit?.closest("a[href]");
-    const chapterHref = chapterHrefOf(iframe);
-    if (!link || chapterHref === null) return null;
-    return resolveLink(chapterHref, link.getAttribute("href") ?? "");
+    const hit = iframe.contentDocument?.elementFromPoint(at.x, at.y) ?? null;
+    return pageLinkFromHit(hit, chapterHrefOf(iframe));
   }
   return null;
 }

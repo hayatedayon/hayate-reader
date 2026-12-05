@@ -24,7 +24,11 @@ export function glyphRects(range: Range): DOMRect[] {
 
 /** 範囲の最初の行の最初の字形の箱。箱が 1 つも無ければ `getBoundingClientRect()`。 */
 export function firstGlyphRect(range: Range): DOMRect {
-  return glyphRects(range)[0] ?? range.getBoundingClientRect();
+  const rects = range.getClientRects();
+  for (let i = 0; i < rects.length; i++) {
+    if (isGlyphRect(rects[i])) return rects[i];
+  }
+  return rects[0] ?? range.getBoundingClientRect();
 }
 
 /**
@@ -32,11 +36,22 @@ export function firstGlyphRect(range: Range): DOMRect {
  * 箱は 2 つ以上の箱の和なので、字形があるときに使うと前の段の末尾の箱を含んでしまう)。
  */
 export function glyphRect(range: Range): DOMRect {
-  const glyphs = Array.from(range.getClientRects()).filter(isGlyphRect);
-  if (glyphs.length === 0) return range.getBoundingClientRect();
-  const left = Math.min(...glyphs.map((r) => r.left));
-  const top = Math.min(...glyphs.map((r) => r.top));
-  const right = Math.max(...glyphs.map((r) => r.right));
-  const bottom = Math.max(...glyphs.map((r) => r.bottom));
+  const rects = range.getClientRects();
+  let left = Infinity;
+  let top = Infinity;
+  let right = -Infinity;
+  let bottom = -Infinity;
+  let found = false;
+  for (let i = 0; i < rects.length; i++) {
+    const r = rects[i];
+    if (r.width > 0 && r.height > 0) {
+      if (r.left < left) left = r.left;
+      if (r.top < top) top = r.top;
+      if (r.right > right) right = r.right;
+      if (r.bottom > bottom) bottom = r.bottom;
+      found = true;
+    }
+  }
+  if (!found) return range.getBoundingClientRect();
   return new DOMRect(left, top, right - left, bottom - top);
 }

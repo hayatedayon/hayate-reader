@@ -8,7 +8,7 @@ import { fragmentId, noteElement, noteLinkAt, noteParagraphs, type Footnote, typ
 import { spineIndexOfHref } from "../reader/hrefs";
 import { pageLinkAt } from "../reader/links";
 import type { BookState } from "../reader/types";
-import { imageSourceAt } from "../reader/views";
+import { hoverTargetAt, imageSourceAt } from "../reader/views";
 import type { ChapterContent } from "../types/epub";
 
 export interface PageContentContext {
@@ -79,8 +79,21 @@ export function usePageContent(ctxRef: React.RefObject<PageContentContext>) {
     [ctxRef]
   );
 
+  /**
+   * 読んでいるページの、画面のある点にあるホバー対象 (注の番号 → 画像 → 普通のリンク)。
+   * 1 回の当たり判定で決める。
+   */
+  const hoverAt = useCallback(
+    (clientX: number, clientY: number) =>
+      hoverTargetAt(ctxRef.current.iframes, clientX, clientY, {
+        allowImage: !ctxRef.current.fixedPage,
+        chapterHrefOf: (iframe) => iframe.dataset.chapterHref ?? null,
+      }),
+    [ctxRef]
+  );
+
   /** 見えているビューの iframe (読む順。キーボードでリンクを選ぶため) */
   const pageIframes = useCallback(() => ctxRef.current.iframes, [ctxRef]);
 
-  return { imageAt, noteAt, linkAt, pageIframes, readFootnote };
+  return { imageAt, noteAt, linkAt, hoverAt, pageIframes, readFootnote };
 }

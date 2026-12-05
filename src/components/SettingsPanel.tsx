@@ -1,7 +1,7 @@
 // 設定パネル。アプリそのものの設定 (表示言語・端末間の同期・先読み) と、キーボード操作の一覧・
 // ライセンス。本の見え方 (テーマ・文字・余白など) は「表示」のパネル (DisplayPanel) にある。
 
-import { useRef } from "react";
+import { memo, useRef } from "react";
 import type { ThemeSettings } from "../hooks/useTheme";
 import { usePanelFocus } from "../hooks/usePanelFocus";
 import { PRERENDER_AHEAD_MAX, PRERENDER_AHEAD_MIN } from "../hooks/useTheme";
@@ -19,7 +19,7 @@ interface SettingsPanelProps {
   onShowLicenses: () => void;
 }
 
-export function SettingsPanel({
+export const SettingsPanel = memo(function SettingsPanel({
   isOpen,
   onClose,
   settings,
@@ -110,4 +110,4 @@ export function SettingsPanel({
       </aside>
     </>
   );
-}
+});

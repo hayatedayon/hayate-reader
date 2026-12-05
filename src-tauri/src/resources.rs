@@ -29,7 +29,7 @@ use std::sync::{Arc, Mutex};
 use tauri::http::{header, Request, Response, StatusCode};
 use zip::ZipArchive;
 
-use crate::epub::archive::read_entry_capped;
+use crate::epub::archive::read_zip_entry_capped;
 
 /// webview に登録する URI のスキーム
 pub const SCHEME: &str = "book-resource";
@@ -124,7 +124,7 @@ impl ArchiveResources {
             }
         };
         let bytes = match archive.by_name(name) {
-            Ok(mut entry) => read_entry_capped(&mut entry, name),
+            Ok(mut entry) => read_zip_entry_capped(&mut entry, name),
             Err(e) => Err(format!("{name}: {e}")),
         };
         if let Ok(mut idle) = self.idle.lock() {

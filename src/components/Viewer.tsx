@@ -1,4 +1,4 @@
-import { forwardRef, useRef } from "react";
+import { forwardRef, useEffect, useRef } from "react";
 import type { MouseEvent, PointerEvent } from "react";
 import { swipeDirection } from "../hooks/useReaderInput";
 import type { WritingMode, PageDirection } from "../hooks/useEpub";
@@ -9,6 +9,7 @@ import { errorMessage, type ReaderError } from "../i18n/errors";
 import type { NoteLink } from "../reader/footnotes";
 import type { PageLink } from "../reader/links";
 import { routePageClick } from "../reader/pageClick";
+import type { HoverTarget } from "../reader/views";
 
 /** ボタンを押したままマウスがどれだけ動いたら、クリックではなくドラッグとみなすか */
 const DRAG_THRESHOLD_PX = 6;
@@ -36,6 +37,8 @@ interface ViewerProps {
   /** 画面のある点にある普通のリンク (注の番号でないもの。あれば) */
   linkAt: (clientX: number, clientY: number) => PageLink | null;
   onOpenLink: (link: PageLink) => void;
+  /** 画面のある点にあるホバー対象 (注・画像・リンク) を 1 回の当たり判定で返す */
+  hoverAt?: (clientX: number, clientY: number) => HoverTarget | null;
   /** ページの上のマウスのドラッグがここから始まる。選ぶ文字が無ければ false */
   onSelectStart: (clientX: number, clientY: number) => boolean;
   onSelectMove: (clientX: number, clientY: number) => void;
@@ -87,6 +90,7 @@ export const Viewer = forwardRef<HTMLDivElement, ViewerProps>(
       onOpenNote,
       linkAt,
       onOpenLink,
+      hoverAt,
       onSelectStart,
       onSelectMove,
       onSelectEnd,
@@ -160,9 +164,24 @@ export const Viewer = forwardRef<HTMLDivElement, ViewerProps>(
     // 押してから離すまでにしきい値より動いた (選べる文字が無くても、ドラッグの終わりでリンクを
     // たどらない)。次に押したときに戻す
     const draggedRef = useRef(false);
+    // ドラッグやパンの途中はホバーの当たり判定を省く
+    const pointerDraggingRef = useRef(false);
+    const hoverFrameRef = useRef<number | null>(null);
+    const pendingHoverRef = useRef<{ zone: HTMLDivElement; x: number; y: number } | null>(null);
+    const cancelHover = () => {
+      if (hoverFrameRef.current !== null) {
+        cancelAnimationFrame(hoverFrameRef.current);
+        hoverFrameRef.current = null;
+      }
+      pendingHoverRef.current = null;
+    };
+    useEffect(() => cancelHover, []);
+
     const zoneMouseDown = (e: MouseEvent<HTMLDivElement>) => {
       if (e.button !== 0) return;
       draggedRef.current = false;
+      pointerDraggingRef.current = true;
+      cancelHover();
       // ドラッグでリーダー自身の画面を選ばないようにする
       e.preventDefault();
       const start = { x: e.clientX, y: e.clientY };
@@ -198,6 +217,7 @@ export const Viewer = forwardRef<HTMLDivElement, ViewerProps>(
         onSelectEnd();
       };
       const stop = () => {
+        pointerDraggingRef.current = false;
         window.removeEventListener("mousemove", move);
         window.removeEventListener("mouseup", up);
       };
@@ -225,12 +245,36 @@ export const Viewer = forwardRef<HTMLDivElement, ViewerProps>(
       );
       if (!handled) turn();
     };
+    const applyHover = (zone: HTMLDivElement, x: number, y: number) => {
+      let target: HoverTarget | null;
+      if (hoverAt) {
+        target = hoverAt(x, y);
+      } else {
+        const overNote = noteAt(x, y) !== null;
+        const overImage = !overNote && imageAt(x, y) !== null;
+        target = overNote ? "note" : overImage ? "image" : linkAt(x, y) !== null ? "link" : null;
+      }
+      zone.classList.toggle("over-note", target === "note");
+      zone.classList.toggle("over-image", target === "image");
+      zone.classList.toggle("over-link", target === "link");
+    };
+    // 高頻度の mousemove をアニメーションフレーム単位にまとめ、ドラッグ・パン中は当たり判定を省く
     const zoneHover = (e: MouseEvent<HTMLDivElement>) => {
-      const overNote = noteAt(e.clientX, e.clientY) !== null;
-      const overImage = !overNote && imageAt(e.clientX, e.clientY) !== null;
-      e.currentTarget.classList.toggle("over-note", overNote);
-      e.currentTarget.classList.toggle("over-image", overImage);
-      e.currentTarget.classList.toggle("over-link", !overNote && !overImage && linkAt(e.clientX, e.clientY) !== null);
+      if (pointerDraggingRef.current || touchPanRef.current !== null) return;
+      const zone = e.currentTarget;
+      if (hoverFrameRef.current === null) {
+        applyHover(zone, e.clientX, e.clientY);
+        hoverFrameRef.current = requestAnimationFrame(() => {
+          hoverFrameRef.current = null;
+          const pending = pendingHoverRef.current;
+          pendingHoverRef.current = null;
+          if (pending && !pointerDraggingRef.current && touchPanRef.current === null) {
+            applyHover(pending.zone, pending.x, pending.y);
+          }
+        });
+      } else {
+        pendingHoverRef.current = { zone, x: e.clientX, y: e.clientY };
+      }
     };
 
     return (
@@ -333,6 +377,7 @@ export const Viewer = forwardRef<HTMLDivElement, ViewerProps>(
               onClick={zoneClick("left", pageDirection === "rtl" ? onNext : onPrev)}
               onMouseDown={zoneMouseDown}
               onMouseMove={zoneHover}
+              onMouseLeave={cancelHover}
               onPointerDown={zonePointerDown}
               onPointerMove={zonePointerMove}
               onPointerUp={zonePointerUp}
@@ -342,6 +387,7 @@ export const Viewer = forwardRef<HTMLDivElement, ViewerProps>(
               onClick={zoneClick("right", pageDirection === "rtl" ? onPrev : onNext)}
               onMouseDown={zoneMouseDown}
               onMouseMove={zoneHover}
+              onMouseLeave={cancelHover}
               onPointerDown={zonePointerDown}
               onPointerMove={zonePointerMove}
               onPointerUp={zonePointerUp}

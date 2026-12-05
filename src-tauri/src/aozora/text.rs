@@ -109,13 +109,39 @@ fn decode_head(bytes: &[u8]) -> (String, &'static Encoding) {
 
 /// 行頭の「底本：」(字下げの全角空白は無視する)
 fn has_colophon(text: &str) -> bool {
-    text.replace("\r\n", "\n")
-        .replace('\r', "\n")
-        .lines()
-        .any(|line| {
-            let line = line.trim_start_matches(['\u{3000}', ' ']);
-            line.starts_with("底本：") || line.starts_with("底本:")
-        })
+    split_lines(text).into_iter().any(|line| {
+        let line = line.trim_start_matches(['\u{3000}', ' ']);
+        line.starts_with("底本：") || line.starts_with("底本:")
+    })
+}
+
+/// `\r\n`・`\r`・`\n` のどれでも行を分け、末尾の空白を除いたスライスを返す。
+/// 文字列全体の写しを作らずに `parse` と `has_colophon` で共有する。
+fn split_lines(text: &str) -> Vec<&str> {
+    let bytes = text.as_bytes();
+    let mut lines = Vec::new();
+    let mut start = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\n' => {
+                lines.push(text[start..i].trim_end());
+                i += 1;
+                start = i;
+            }
+            b'\r' => {
+                lines.push(text[start..i].trim_end());
+                i += 1;
+                if bytes.get(i) == Some(&b'\n') {
+                    i += 1;
+                }
+                start = i;
+            }
+            _ => i += 1,
+        }
+    }
+    lines.push(text[start..].trim_end());
+    lines
 }
 
 pub fn read(path: &Path) -> Result<Document, String> {
@@ -187,17 +213,12 @@ fn read_header(header: &[&str]) -> (String, Vec<String>) {
 
 /// 包装をはがし、見出しから題名と著者を取り出す。
 pub fn parse(text: &str) -> Document {
-    let lines: Vec<String> = text
-        .replace("\r\n", "\n")
-        .replace('\r', "\n")
-        .split('\n')
-        .map(|line| line.trim_end().to_string())
-        .collect();
+    let lines = split_lines(text);
 
     // ---- 見出し: 最初の空行か罫線の前までの行 ----
     let mut index = 0;
     let mut header: Vec<&str> = Vec::new();
-    while index < lines.len() && !is_blank(&lines[index]) && !is_rule(&lines[index]) {
+    while index < lines.len() && !is_blank(lines[index]) && !is_rule(lines[index]) {
         header.push(lines[index].trim());
         index += 1;
     }
@@ -205,12 +226,12 @@ pub fn parse(text: &str) -> Document {
     let author = authors.first().cloned().unwrap_or_default();
 
     // ---- 凡例。2 本の罫線の間 ----
-    while index < lines.len() && is_blank(&lines[index]) {
+    while index < lines.len() && is_blank(lines[index]) {
         index += 1;
     }
-    if index < lines.len() && is_rule(&lines[index]) {
+    if index < lines.len() && is_rule(lines[index]) {
         index += 1;
-        while index < lines.len() && !is_rule(&lines[index]) {
+        while index < lines.len() && !is_rule(lines[index]) {
             index += 1;
         }
         // 閉じる罫線そのもの
@@ -220,20 +241,22 @@ pub fn parse(text: &str) -> Document {
     }
 
     // ---- 作品。底本の前まで ----
-    let mut body: Vec<String> = Vec::new();
-    for line in lines.iter().skip(index) {
-        let trimmed = line.trim_start_matches('\u{3000}');
+    let mut end = index;
+    while end < lines.len() {
+        let trimmed = lines[end].trim_start_matches('\u{3000}');
         if trimmed.starts_with("底本：") || trimmed.starts_with("底本:") {
             break;
         }
-        body.push(line.clone());
+        end += 1;
     }
-    while body.first().is_some_and(|line| is_blank(line)) {
-        body.remove(0);
+    let mut body_slice = &lines[index..end];
+    while body_slice.first().is_some_and(|line| is_blank(line)) {
+        body_slice = &body_slice[1..];
     }
-    while body.last().is_some_and(|line| is_blank(line)) {
-        body.pop();
+    while body_slice.last().is_some_and(|line| is_blank(line)) {
+        body_slice = &body_slice[..body_slice.len() - 1];
     }
+    let body: Vec<String> = body_slice.iter().map(|line| (*line).to_string()).collect();
 
     Document {
         title,
@@ -320,6 +343,22 @@ mod tests {
         assert!(is_rule("-".repeat(55).as_str()));
         assert!(!is_rule("---"));
         assert!(!is_rule("　吾輩は猫である。"));
+    }
+
+    #[test]
+    fn crlf_cr_and_lf_line_endings_parse_identically() {
+        let lf = parse(SAMPLE);
+        let crlf = parse(&SAMPLE.replace('\n', "\r\n"));
+        let cr = parse(&SAMPLE.replace('\n', "\r"));
+        assert_eq!(
+            (&crlf.title, &crlf.author, &crlf.lines),
+            (&lf.title, &lf.author, &lf.lines)
+        );
+        assert_eq!(
+            (&cr.title, &cr.author, &cr.lines),
+            (&lf.title, &lf.author, &lf.lines)
+        );
+        assert_eq!(split_lines("a\r\n\r\nb\rc\n"), vec!["a", "", "b", "c", ""]);
     }
 }
 

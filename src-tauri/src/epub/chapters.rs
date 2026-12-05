@@ -82,9 +82,29 @@ const PATH_SEGMENT: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'.')
     .remove(b'~');
 
+/// ASCII の大文字・小文字を区別せず、`<tag` が含まれるか調べる。
+fn contains_tag_prefix(content: &str, tag_lower: &[u8]) -> bool {
+    let bytes = content.as_bytes();
+    let mut from = 0;
+    while let Some(rel) = content[from..].find('<') {
+        let start = from + rel + 1;
+        if bytes
+            .get(start..start + tag_lower.len())
+            .is_some_and(|candidate| candidate.eq_ignore_ascii_case(tag_lower))
+        {
+            return true;
+        }
+        from = start;
+    }
+    false
+}
+
 /// `content` から `<link>` の開始タグをすべて外す。外したあとの文字がつながって新しい
 /// `<link` ができる (`<li<link>nk rel=…>`) こともあるので、無くなるまで繰り返す。
 fn strip_links(content: &str) -> Cow<'_, str> {
+    if !contains_tag_prefix(content, b"link") {
+        return Cow::Borrowed(content);
+    }
     let mut text = match LINK_TAG_REGEX.replace_all(content, "") {
         Cow::Borrowed(_) => return Cow::Borrowed(content),
         Cow::Owned(text) => text,
@@ -148,9 +168,15 @@ impl EpubParser {
             // (引用符・大文字小文字・文字参照) に左右されないよう、rel を読まずにすべて外す。
             let content = rewrite(content, strip_links);
             let content = rewrite(content, |c| {
+                if !c.contains("<img") {
+                    return Cow::Borrowed(c);
+                }
                 self.inline_sources(c, &IMG_REGEX, &chapter_dir, "img", "src", |_| false)
             });
             let content = rewrite(content, |c| {
+                if !c.contains("<image") || !c.contains("xlink:href") {
+                    return Cow::Borrowed(c);
+                }
                 self.inline_sources(
                     c,
                     &IMAGE_XLINK_REGEX,
@@ -164,6 +190,9 @@ impl EpubParser {
             // 持っている。ふつうの href は予備でしかなく、それも書き換えるとバイトが 2
             // 重になる。
             let content = rewrite(content, |c| {
+                if !c.contains("<image") {
+                    return Cow::Borrowed(c);
+                }
                 self.inline_sources(
                     c,
                     &IMAGE_HREF_REGEX,
@@ -174,8 +203,13 @@ impl EpubParser {
                 )
             });
             // 残った url() の参照。<style> の塊か、style 属性の中。章からの相対
-            let dir = self.archive_dir(&chapter_dir);
-            let content = rewrite(content, |c| self.inline_css_urls(c, &dir));
+            let content = rewrite(content, |c| {
+                if !c.contains("url") {
+                    return Cow::Borrowed(c);
+                }
+                let dir = self.archive_dir(&chapter_dir);
+                self.inline_css_urls(c, &dir)
+            });
 
             let content = rewrite(content, disable_embedded_documents);
 
@@ -244,7 +278,7 @@ impl EpubParser {
             }
 
             let path = self.resolve_path(chapter_dir, src);
-            if let Some(base) = self.resource_base.clone() {
+            if let Some(base) = self.resource_base.as_deref() {
                 return match self.entry_name(&path) {
                     Some(name) => format!(
                         r#"<{} {}{}="{}{}"{}>"#,
@@ -285,52 +319,79 @@ impl EpubParser {
     /// `<link rel="stylesheet">` を、スタイルシート自身の文字を入れた `<style>` の塊に
     /// 置き換える。アーカイブに無いスタイルシートはリンクのまま。
     fn inline_stylesheets<'c>(&mut self, content: &'c str, chapter_dir: &str) -> Cow<'c, str> {
-        LINK_CSS_REGEX.replace_all(content, |caps: &regex::Captures| {
-            let before = caps.get(1).map(|m| m.as_str()).unwrap_or("");
-            let href = caps.get(2).map(|m| m.as_str()).unwrap_or("");
-            let after = caps.get(3).map(|m| m.as_str()).unwrap_or("");
+        if !content.contains("<link") {
+            return Cow::Borrowed(content);
+        }
+        struct StylesheetReplacer<'a> {
+            parser: &'a mut EpubParser,
+            chapter_dir: &'a str,
+        }
+        impl regex::Replacer for StylesheetReplacer<'_> {
+            fn replace_append(&mut self, caps: &regex::Captures<'_>, dst: &mut String) {
+                let before = caps.get(1).map(|m| m.as_str()).unwrap_or("");
+                let href = caps.get(2).map(|m| m.as_str()).unwrap_or("");
+                let after = caps.get(3).map(|m| m.as_str()).unwrap_or("");
 
-            let css_path = self.resolve_path(chapter_dir, href);
-            match self.stylesheet(&css_path) {
-                Some(css) => format!("<style>{css}</style>"),
-                None => format!(r#"<link {}href="{}"{}/>"#, before, href, after),
+                let css_path = self.parser.resolve_path(self.chapter_dir, href);
+                match self.parser.stylesheet(&css_path) {
+                    Some(css) => {
+                        dst.push_str("<style>");
+                        dst.push_str(css);
+                        dst.push_str("</style>");
+                    }
+                    None => {
+                        dst.push_str("<link ");
+                        dst.push_str(before);
+                        dst.push_str("href=\"");
+                        dst.push_str(href);
+                        dst.push('"');
+                        dst.push_str(after);
+                        dst.push_str("/>");
+                    }
+                }
             }
-        })
+        }
+        LINK_CSS_REGEX.replace_all(
+            content,
+            StylesheetReplacer {
+                parser: self,
+                chapter_dir,
+            },
+        )
     }
 
     /// 章が持つ形の `css_path` のスタイルシート。`url()` はスタイルシート自身の
-    /// フォルダから解決する。本ごとに 1 回だけ書き換える。
+    /// フォルダから解決する。本ごとに 1 回だけ書き換え、キャッシュからは借用して返す。
     ///
     /// 大きさの上限 (`MAX_STYLESHEET_BYTES`・`MAX_BOOK_STYLESHEET_BYTES`・
     /// `MAX_CHAPTER_STYLE_BYTES`) を超えるものは None (リンクのまま残り、あとで取り除かれる。
     /// 読めないスタイルシートと同じ扱いで、本は読める)。超えたものは覚えておき、同じ
     /// 参照のたびに展開し直さない。
-    fn stylesheet(&mut self, css_path: &str) -> Option<String> {
-        let css = match self.stylesheets.get(css_path) {
-            Some(css) => css.clone(),
-            None => self.load_stylesheet(css_path)?,
-        };
-        let len = css.len() as u64;
+    fn stylesheet(&mut self, css_path: &str) -> Option<&str> {
+        if !self.stylesheets.contains_key(css_path) {
+            self.load_stylesheet(css_path)?;
+        }
+        let len = self.stylesheets.get(css_path)?.len() as u64;
         if len > self.chapter_style_budget {
             return None;
         }
         self.chapter_style_budget -= len;
-        Some(css)
+        self.stylesheets.get(css_path).map(String::as_str)
     }
 
     /// `css_path` を読んで書き換え、本の持つスタイルシートに加える。上限を超えれば None。
-    fn load_stylesheet(&mut self, css_path: &str) -> Option<String> {
+    fn load_stylesheet(&mut self, css_path: &str) -> Option<()> {
         if self.refused_stylesheets.contains(css_path) {
             return None;
         }
-        let css = self.read_stylesheet(css_path);
-        if css.is_none() {
+        if self.read_stylesheet(css_path).is_none() {
             self.refused_stylesheets.insert(css_path.to_string());
+            return None;
         }
-        css
+        Some(())
     }
 
-    fn read_stylesheet(&mut self, css_path: &str) -> Option<String> {
+    fn read_stylesheet(&mut self, css_path: &str) -> Option<()> {
         let css = self
             .read_file_limited(css_path, MAX_STYLESHEET_BYTES)
             .ok()?;
@@ -345,8 +406,8 @@ impl EpubParser {
             return None;
         }
         self.stylesheet_bytes = total;
-        self.stylesheets.insert(css_path.to_string(), css.clone());
-        Some(css)
+        self.stylesheets.insert(css_path.to_string(), css);
+        Some(())
     }
 
     /// スタイルシートのすべての `url()` を、それが指すものに向ける。画像とフォントは
@@ -355,6 +416,9 @@ impl EpubParser {
     /// アーカイブの何も指さない参照 (よそのアドレス、`data:` URI、前に
     /// 埋め込んだスタイルシートがすでにプロトコルに向けたもの) は書かれたとおりに残す。
     fn inline_css_urls<'c>(&mut self, css: &'c str, dir: &str) -> Cow<'c, str> {
+        if !css.contains("url") {
+            return Cow::Borrowed(css);
+        }
         CSS_URL_REGEX.replace_all(css, |caps: &regex::Captures| {
             let src = caps.get(1).map(|m| m.as_str()).unwrap_or("");
             self.css_url(dir, src)

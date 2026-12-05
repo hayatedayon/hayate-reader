@@ -629,7 +629,7 @@ export function useEpub(
     loadChapter: (path, index) => loadChapter(path, index),
   });
 
-  const { imageAt, noteAt, linkAt, pageIframes, readFootnote } = usePageContent(pageContentCtxRef);
+  const { imageAt, noteAt, linkAt, hoverAt, pageIframes, readFootnote } = usePageContent(pageContentCtxRef);
 
   // 画面のページにある印 (あれば)
   const currentBookmark = findBookmark(
@@ -713,6 +713,7 @@ export function useEpub(
     pageIframes,
     noteAt,
     linkAt,
+    hoverAt,
     readFootnote,
     chapterError: chapterError?.error ?? null,
     retryChapter,

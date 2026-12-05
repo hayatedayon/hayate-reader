@@ -2,11 +2,11 @@
 
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::BufReader;
+use std::io::{BufReader, Read};
 
 use zip::ZipArchive;
 
-use crate::epub::archive::read_entry_capped;
+use crate::epub::archive::MAX_ENTRY_BYTES;
 use crate::resources::{raster_image_mime, safe_image_name};
 
 pub(super) struct ZipImages {
@@ -53,8 +53,25 @@ impl ZipImages {
         if entry.is_dir() {
             return None;
         }
-        let bytes = read_entry_capped(&mut entry, &entry_name).ok()?;
-        raster_image_mime(&bytes)?;
+        // まず先頭 16 バイトだけで画像かどうかを確かめ、画像でなければ残りを展開しない。
+        let mut head = [0u8; 16];
+        let mut head_len = 0usize;
+        while head_len < head.len() {
+            let n = entry.read(&mut head[head_len..]).ok()?;
+            if n == 0 {
+                break;
+            }
+            head_len += n;
+        }
+        raster_image_mime(&head[..head_len])?;
+        // 展開後の大きさが上限に収まることも確かめる。中身は要らないので sink へ流して
+        // ヒープを使わない。
+        let remaining_limit = MAX_ENTRY_BYTES - head_len as u64;
+        let drained =
+            std::io::copy(&mut entry.take(remaining_limit + 1), &mut std::io::sink()).ok()?;
+        if drained > remaining_limit {
+            return None;
+        }
         Some(entry_name)
     }
 

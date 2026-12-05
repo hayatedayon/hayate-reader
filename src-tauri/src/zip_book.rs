@@ -23,7 +23,7 @@ use std::io::{BufReader, Read};
 use zip::ZipArchive;
 
 use crate::aozora::{looks_like_aozora, MAX_TEXT_BYTES};
-use crate::comic::page_names;
+use crate::comic::{is_page_entry, MAX_PAGES};
 
 /// `.txt` がどれも青空文庫の形式ではないときに、コミックとみなす画像の最少の数
 pub const MIN_PAGES_WITH_TEXT: usize = 10;
@@ -120,14 +120,18 @@ pub fn open(path: &str) -> Result<ZipBook, ZipError> {
 /// 項目の名前から、数える `.txt` の位置の一覧と画像の数を得る。
 /// 名前が UTF-8 でも CP437 でも読めない項目は、名前で見分けられないので数えない
 fn classify_names(archive: &ZipArchive<BufReader<File>>) -> (Vec<usize>, usize) {
-    let texts = (0..archive.len())
-        .filter(|&index| {
-            archive
-                .name_for_index(index)
-                .is_some_and(|name| name.as_deref().is_ok_and(is_text_entry))
-        })
-        .collect();
-    let pictures = page_names(archive.file_names().filter_map(Result::ok)).len();
+    let mut texts = Vec::new();
+    let mut pictures = 0usize;
+    for index in 0..archive.len() {
+        let Some(Ok(name)) = archive.name_for_index(index) else {
+            continue;
+        };
+        if is_text_entry(&name) {
+            texts.push(index);
+        } else if pictures < MAX_PAGES && is_page_entry(&name) {
+            pictures += 1;
+        }
+    }
     (texts, pictures)
 }
 
@@ -163,9 +167,11 @@ fn read_text(
     if entry.size() > MAX_TEXT_BYTES {
         return Err(too_large(entry.size()));
     }
-    let mut bytes = Vec::new();
+    let limit = MAX_TEXT_BYTES.min(*budget);
+    let cap = entry.size().min(limit).min(4 * 1024 * 1024) as usize;
+    let mut bytes = Vec::with_capacity(cap);
     entry
-        .take(MAX_TEXT_BYTES.min(*budget) + 1)
+        .take(limit + 1)
         .read_to_end(&mut bytes)
         .map_err(|e| ZipError::Failed(format!("Failed to read ZIP text: {e}")))?;
     let read = bytes.len() as u64;

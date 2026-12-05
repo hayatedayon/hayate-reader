@@ -20,7 +20,9 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use serde::de::DeserializeOwned;
+use serde::de::{
+    DeserializeOwned, DeserializeSeed, Deserializer, IntoDeserializer, MapAccess, Visitor,
+};
 use serde::Serialize;
 
 /// ファイルを使えなかった理由
@@ -94,6 +96,238 @@ pub fn read_versioned<T: DeserializeOwned + Default>(
     read_checked(file, max_bytes, Some(known))
 }
 
+#[derive(Default)]
+struct VersionProbe {
+    version: Option<u64>,
+    seen: bool,
+    duplicate: bool,
+}
+
+/// 最上位の JSON オブジェクトを 1 回だけ読みながら `version` を控えるラッパ。
+/// 通常のファイルは 1 回の解析で終え、新しい版で形が変わって `T` として読めないときだけ
+/// [`newer_version`] で確かめる。
+struct TopLevelVersionCheck<'a, D> {
+    de: D,
+    probe: &'a mut VersionProbe,
+}
+
+macro_rules! forward_deserializer {
+    ($($method:ident ($($arg:ident : $ty:ty),*)),* $(,)?) => {
+        $(
+            fn $method<V: Visitor<'de>>(self, $($arg: $ty,)* visitor: V) -> Result<V::Value, Self::Error> {
+                self.de.$method($($arg,)* visitor)
+            }
+        )*
+    };
+}
+
+impl<'de, D: Deserializer<'de>> Deserializer<'de> for TopLevelVersionCheck<'_, D> {
+    type Error = D::Error;
+
+    fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        self.de.deserialize_any(TopLevelVisitor {
+            visitor,
+            probe: self.probe,
+        })
+    }
+
+    fn deserialize_option<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        self.de.deserialize_option(TopLevelVisitor {
+            visitor,
+            probe: self.probe,
+        })
+    }
+
+    fn deserialize_newtype_struct<V: Visitor<'de>>(
+        self,
+        name: &'static str,
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        self.de.deserialize_newtype_struct(
+            name,
+            TopLevelVisitor {
+                visitor,
+                probe: self.probe,
+            },
+        )
+    }
+
+    fn deserialize_map<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        self.de.deserialize_map(TopLevelVisitor {
+            visitor,
+            probe: self.probe,
+        })
+    }
+
+    fn deserialize_struct<V: Visitor<'de>>(
+        self,
+        name: &'static str,
+        fields: &'static [&'static str],
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        self.de.deserialize_struct(
+            name,
+            fields,
+            TopLevelVisitor {
+                visitor,
+                probe: self.probe,
+            },
+        )
+    }
+
+    forward_deserializer!(
+        deserialize_bool(),
+        deserialize_i8(),
+        deserialize_i16(),
+        deserialize_i32(),
+        deserialize_i64(),
+        deserialize_u8(),
+        deserialize_u16(),
+        deserialize_u32(),
+        deserialize_u64(),
+        deserialize_f32(),
+        deserialize_f64(),
+        deserialize_char(),
+        deserialize_str(),
+        deserialize_string(),
+        deserialize_bytes(),
+        deserialize_byte_buf(),
+        deserialize_unit(),
+        deserialize_unit_struct(name: &'static str),
+        deserialize_seq(),
+        deserialize_tuple(len: usize),
+        deserialize_tuple_struct(name: &'static str, len: usize),
+        deserialize_identifier(),
+        deserialize_ignored_any(),
+    );
+
+    fn deserialize_enum<V: Visitor<'de>>(
+        self,
+        name: &'static str,
+        variants: &'static [&'static str],
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        self.de.deserialize_enum(name, variants, visitor)
+    }
+}
+
+struct TopLevelVisitor<'a, V> {
+    visitor: V,
+    probe: &'a mut VersionProbe,
+}
+
+impl<'de, V: Visitor<'de>> Visitor<'de> for TopLevelVisitor<'_, V> {
+    type Value = V::Value;
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+        self.visitor.expecting(formatter)
+    }
+
+    fn visit_bool<E: serde::de::Error>(self, v: bool) -> Result<Self::Value, E> {
+        self.visitor.visit_bool(v)
+    }
+
+    fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<Self::Value, E> {
+        self.visitor.visit_i64(v)
+    }
+
+    fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<Self::Value, E> {
+        self.visitor.visit_u64(v)
+    }
+
+    fn visit_f64<E: serde::de::Error>(self, v: f64) -> Result<Self::Value, E> {
+        self.visitor.visit_f64(v)
+    }
+
+    fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
+        self.visitor.visit_str(v)
+    }
+
+    fn visit_borrowed_str<E: serde::de::Error>(self, v: &'de str) -> Result<Self::Value, E> {
+        self.visitor.visit_borrowed_str(v)
+    }
+
+    fn visit_string<E: serde::de::Error>(self, v: String) -> Result<Self::Value, E> {
+        self.visitor.visit_string(v)
+    }
+
+    fn visit_none<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+        self.visitor.visit_none()
+    }
+
+    fn visit_some<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+        self.visitor.visit_some(TopLevelVersionCheck {
+            de: deserializer,
+            probe: self.probe,
+        })
+    }
+
+    fn visit_unit<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+        self.visitor.visit_unit()
+    }
+
+    fn visit_newtype_struct<D: Deserializer<'de>>(
+        self,
+        deserializer: D,
+    ) -> Result<Self::Value, D::Error> {
+        self.visitor.visit_newtype_struct(TopLevelVersionCheck {
+            de: deserializer,
+            probe: self.probe,
+        })
+    }
+
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+        self.visitor.visit_seq(seq)
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+        self.visitor.visit_map(VersionCheckMapAccess {
+            map,
+            probe: self.probe,
+            pending_version: false,
+        })
+    }
+}
+
+struct VersionCheckMapAccess<'a, A> {
+    map: A,
+    probe: &'a mut VersionProbe,
+    pending_version: bool,
+}
+
+impl<'de, A: MapAccess<'de>> MapAccess<'de> for VersionCheckMapAccess<'_, A> {
+    type Error = A::Error;
+
+    fn next_key_seed<K: DeserializeSeed<'de>>(
+        &mut self,
+        seed: K,
+    ) -> Result<Option<K::Value>, Self::Error> {
+        let Some(key) = self.map.next_key::<std::borrow::Cow<'de, str>>()? else {
+            return Ok(None);
+        };
+        self.pending_version = key == "version";
+        seed.deserialize(key.as_ref().into_deserializer()).map(Some)
+    }
+
+    fn next_value_seed<V: DeserializeSeed<'de>>(
+        &mut self,
+        seed: V,
+    ) -> Result<V::Value, Self::Error> {
+        if !self.pending_version {
+            return self.map.next_value_seed(seed);
+        }
+        self.pending_version = false;
+        let value = self.map.next_value::<serde_json::Value>()?;
+        if self.probe.seen {
+            self.probe.duplicate = true;
+        } else {
+            self.probe.seen = true;
+            self.probe.version = value.as_u64();
+        }
+        seed.deserialize(value).map_err(serde::de::Error::custom)
+    }
+}
+
 fn read_checked<T: DeserializeOwned + Default>(
     file: &Path,
     max_bytes: u64,
@@ -111,10 +345,37 @@ fn read_checked<T: DeserializeOwned + Default>(
         return Err(ReadError::Unusable(format!("{} bytes", meta.len())));
     }
     let data = fs::read(file).map_err(ReadError::Io)?;
-    if let Some(found) = known.and_then(|known| newer_version(&data, known)) {
-        return Err(ReadError::Newer(found));
+    let Some(known) = known else {
+        return serde_json::from_slice(&data).map_err(|err| ReadError::Unusable(err.to_string()));
+    };
+
+    let mut probe = VersionProbe::default();
+    let parsed = (|| -> Result<T, serde_json::Error> {
+        let mut de = serde_json::Deserializer::from_slice(&data);
+        let value = T::deserialize(TopLevelVersionCheck {
+            de: &mut de,
+            probe: &mut probe,
+        })?;
+        de.end()?;
+        Ok(value)
+    })();
+
+    match parsed {
+        Ok(value) => {
+            if !probe.duplicate {
+                if let Some(found) = probe.version.filter(|&v| v > u64::from(known)) {
+                    return Err(ReadError::Newer(found));
+                }
+            }
+            Ok(value)
+        }
+        Err(err) => {
+            if let Some(found) = newer_version(&data, known) {
+                return Err(ReadError::Newer(found));
+            }
+            Err(ReadError::Unusable(err.to_string()))
+        }
     }
-    serde_json::from_slice(&data).map_err(|err| ReadError::Unusable(err.to_string()))
 }
 
 /// 書き直すために読んだファイル。今読めないものは空のファイルではなくエラーにし、
@@ -234,12 +495,33 @@ pub fn write_private_file_atomically(file: &Path, data: &[u8]) -> std::io::Resul
 
 /// 制御文字があると、共有ファイルが両方のアプリにとって読みにくくなる。長さの上限で、本 1
 /// 冊がファイルを埋めないようにする。
-pub fn clamp_text(value: String, max_chars: usize) -> String {
-    let cleaned = value.replace(|c: char| c.is_control(), " ");
-    match cleaned.char_indices().nth(max_chars) {
-        Some((end, _)) => cleaned[..end].to_string(),
-        None => cleaned,
+pub fn clamp_text(mut value: String, max_chars: usize) -> String {
+    let mut cut_at = None;
+    let mut has_control = false;
+    for (count, (byte_idx, ch)) in value.char_indices().enumerate() {
+        if count == max_chars {
+            cut_at = Some(byte_idx);
+            break;
+        }
+        if ch.is_control() {
+            has_control = true;
+        }
     }
+    if !has_control {
+        if let Some(end) = cut_at {
+            value.truncate(end);
+        }
+        return value;
+    }
+    let slice = match cut_at {
+        Some(end) => &value[..end],
+        None => value.as_str(),
+    };
+    let mut out = String::with_capacity(slice.len());
+    for ch in slice.chars() {
+        out.push(if ch.is_control() { ' ' } else { ch });
+    }
+    out
 }
 
 /// 人が書いた文章は改行とタブを残すが、ほかの制御文字は除く。共有ファイルのほかの文字列と
@@ -328,6 +610,9 @@ mod tests {
     fn text_is_bounded_and_prose_keeps_its_lines() {
         assert_eq!(clamp_text("a\nb\u{7}c".into(), 10), "a b c");
         assert_eq!(clamp_text("長".repeat(5), 3), "長長長");
+        assert_eq!(clamp_text("そのまま".into(), 10), "そのまま");
+        assert_eq!(clamp_text("abc\n".into(), 3), "abc");
+        assert_eq!(clamp_text("\n".into(), 0), "");
         assert_eq!(
             clamp_prose("一行目\r\n二行目\t終わり\u{7}\n\n".into(), 100),
             "一行目\n二行目\t終わり"
@@ -397,6 +682,20 @@ mod tests {
         assert_eq!(
             read_json::<Sample>(&file, 1024).unwrap(),
             Sample { value: 3 }
+        );
+        // 互換のある形でも版が新しければ 1 回の解析で Newer を返す (`Option<T>` でも同じ)
+        assert!(matches!(
+            read_versioned::<Sample>(&file, 1024, 1),
+            Err(ReadError::Newer(9))
+        ));
+        assert!(matches!(
+            read_versioned::<Option<Sample>>(&file, 1024, 1),
+            Err(ReadError::Newer(9))
+        ));
+        fs::write(&file, b"null").unwrap();
+        assert_eq!(
+            read_versioned::<Option<Sample>>(&file, 1024, 1).unwrap(),
+            None
         );
     }
 

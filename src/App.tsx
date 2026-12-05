@@ -14,7 +14,7 @@
 //   hooks/useEscape.ts            Esc でパネルを閉じるか、フルスクリーンを解除する
 //   hooks/useChromeIdle.ts        読んでいる間はツールバーのボタンを隠す
 
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { exportNotes as exportNotesFile } from "./api";
 import { Toolbar } from "./components/Toolbar";
 import { Sidebar, type SearchRequest, type SidebarTab } from "./components/Sidebar";
@@ -190,6 +190,7 @@ function App() {
     pageZoom,
     noteAt,
     linkAt,
+    hoverAt,
     pageIframes,
     readFootnote,
     chapterError,
@@ -464,6 +465,20 @@ function App() {
 
   const slider = useSliderVisibility(hasBook);
 
+  const toggleToc = useCallback(() => {
+    setIsTocOpen((prev) => !prev);
+    // 目次のボタンは目次かしおりで開き、前に開いたままの検索では開かない
+    if (sidebarTab === "search") setSidebarTab(null);
+  }, [sidebarTab, setSidebarTab]);
+  const closeToc = useCallback(() => setIsTocOpen(false), []);
+  const closeDisplay = useCallback(() => setIsDisplayOpen(false), []);
+  const closeSettings = useCallback(() => setIsSettingsOpen(false), []);
+  const editBookmarkNote = useCallback((bookmark: { id: string }) => setNoteTarget({ bookmarkId: bookmark.id }), []);
+  const editHighlightNote = useCallback((highlight: { id: string }) => setNoteTarget({ highlightId: highlight.id }), []);
+  const handleExportNotes = useCallback(() => {
+    void exportNotes();
+  }, [exportNotes]);
+
   // 表示と設定のパネルはどちらも右から出るので、片方を開けばもう片方は閉じる
   const toggleDisplay = useCallback(() => {
     setIsSettingsOpen(false);
@@ -487,7 +502,11 @@ function App() {
   const chrome = useChromeIdle(
     hasBook && !isLoading && !anyPanelOpen && !noteTarget && !isHelpOpen && !isLicensesOpen && !menuOpen && !footnoteOpen
   );
-  const chapterLabel = hasBook ? tocLabelFor(toc, book?.spine ?? NO_SPINE, currentChapterIndex) : "";
+  const spine = book?.spine ?? NO_SPINE;
+  const chapterLabel = useMemo(
+    () => (hasBook ? tocLabelFor(toc, spine, currentChapterIndex) : ""),
+    [hasBook, toc, spine, currentChapterIndex]
+  );
   // 読み上げが「フレーム」とだけ言わないよう、本文の枠に章の名前を付ける
   useIframeTitles(containerRef, chapterLabel || m.viewer.bookText);
 
@@ -497,11 +516,7 @@ function App() {
         title={title}
         author={authorLine}
         onOpenFile={openFile}
-        onToggleToc={() => {
-          setIsTocOpen((prev) => !prev);
-          // 目次のボタンは目次かしおりで開き、前に開いたままの検索では開かない
-          if (sidebarTab === "search") setSidebarTab(null);
-        }}
+        onToggleToc={toggleToc}
         onOpenSearch={openSearch}
         isBookmarked={isCurrentPageBookmarked}
         onToggleBookmark={toggleBookmarkOrNote}
@@ -523,23 +538,23 @@ function App() {
 
       <Sidebar
         isOpen={isTocOpen}
-        onClose={() => setIsTocOpen(false)}
+        onClose={closeToc}
         tab={sidebarTab}
         onTabChange={setSidebarTab}
         focusSearch={focusSearch}
         toc={toc}
-        spine={book?.spine ?? NO_SPINE}
+        spine={spine}
         currentChapterIndex={hasBook ? currentChapterIndex : -1}
         onNavigate={goToHref}
         bookmarks={bookmarks}
         onNavigateBookmark={goToBookmark}
         onRemoveBookmark={removeBookmark}
-        onEditNote={(bookmark) => setNoteTarget({ bookmarkId: bookmark.id })}
+        onEditNote={editBookmarkNote}
         highlights={highlights}
         onNavigateHighlight={goToHighlight}
         onRemoveHighlight={removeHighlight}
-        onEditHighlightNote={(highlight) => setNoteTarget({ highlightId: highlight.id })}
-        onExport={() => void exportNotes()}
+        onEditHighlightNote={editHighlightNote}
+        onExport={handleExportNotes}
         search={bookSearch}
         searchRequest={searchRequest}
         onSearch={bookSearch.search}
@@ -548,7 +563,7 @@ function App() {
 
       <DisplayPanel
         isOpen={isDisplayOpen}
-        onClose={() => setIsDisplayOpen(false)}
+        onClose={closeDisplay}
         settings={settings}
         themeChoice={themeChoice}
         onThemeChange={setTheme}
@@ -584,7 +599,7 @@ function App() {
 
       <SettingsPanel
         isOpen={isSettingsOpen}
-        onClose={() => setIsSettingsOpen(false)}
+        onClose={closeSettings}
         settings={settings}
         onPrerenderAheadChange={setPrerenderAhead}
         onShowKeyboardHelp={openHelp}
@@ -615,6 +630,7 @@ function App() {
         onOpenNote={(link) => void openFootnote(link)}
         linkAt={linkAt}
         onOpenLink={openLink}
+        hoverAt={hoverAt}
         onSelectStart={beginSelection}
         onSelectMove={extendSelection}
         onSelectEnd={onSelectEnd}

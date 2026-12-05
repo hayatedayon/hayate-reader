@@ -17,7 +17,9 @@ import type { ThemeSettings } from "../hooks/useTheme";
 import { resolveThemeColors } from "../hooks/useTheme";
 import { buildChapterHtml, type ChapterHtmlOptions, type PaneSide } from "./chapterHtml";
 import { chapterIsImageOnly, externalizeImages } from "./content";
+import { matchNoteLink } from "./footnotes";
 import { isViewableImageSource, isZoomableSize } from "./imageZoom";
+import { pageLinkFromHit } from "./links";
 import { pointInFrame } from "./framePoint";
 import { calculateTotalPages } from "./pagination";
 import { fitViewportToPixels, getPageSpread } from "./rendition";
@@ -187,6 +189,35 @@ export const imageSourceAt = (iframes: HTMLIFrameElement[], clientX: number, cli
     const doc = iframe.contentDocument;
     const at = pointInFrame(iframe, rect, clientX, clientY);
     return zoomableImageSource(doc?.elementFromPoint(at.x, at.y) ?? null);
+  }
+  return null;
+};
+
+export type HoverTarget = "note" | "image" | "link";
+
+/**
+ * 画面のある点にあるポインタの対象 (注の番号 → 画像 → 普通のリンク) を、1 回の当たり判定で決める。
+ * ホバーごとに 3 回 iframe を走査して `elementFromPoint` を呼ばずに、クリックと同じ優先順を保つ。
+ */
+export const hoverTargetAt = (
+  iframes: HTMLIFrameElement[],
+  clientX: number,
+  clientY: number,
+  options: { allowImage: boolean; chapterHrefOf: (iframe: HTMLIFrameElement) => string | null }
+): HoverTarget | null => {
+  for (const iframe of iframes) {
+    const box = iframe.getBoundingClientRect();
+    if (clientX < box.left || clientX >= box.right || clientY < box.top || clientY >= box.bottom) continue;
+    const doc = iframe.contentDocument;
+    if (!doc) return null;
+    const at = pointInFrame(iframe, box, clientX, clientY);
+    const hit = doc.elementFromPoint(at.x, at.y);
+    if (!hit) return null;
+    const chapterHref = options.chapterHrefOf(iframe);
+    if (matchNoteLink(doc, hit, chapterHref) !== null) return "note";
+    if (options.allowImage && zoomableImageSource(hit) !== null) return "image";
+    if (pageLinkFromHit(hit, chapterHref) !== null) return "link";
+    return null;
   }
   return null;
 };

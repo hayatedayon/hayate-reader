@@ -132,15 +132,7 @@ export function useBookSession(ctxRef: React.RefObject<BookSessionContext>) {
         // 書誌と目次だけ。章はたどり着いたときに取る
         const bookInfo = await openBook(path);
         if (superseded()) return abandon();
-        const firstChapter = await getChapter(path, 0);
-        if (superseded()) return abandon();
-        ctx.cacheChapter(0, firstChapter);
 
-        // 本が求めるレイアウトと、前回利用者が逆の向きにしたなら、そのときの選択 (本ごとの設定。
-        // Rust 側がメモリから返すので速い。読書位置の記録を読むのと並べて待つ)
-        const own = detectWritingMode(bookInfo.metadata, firstChapter.content ?? "");
-        const bookKey = choiceKey(bookInfo.fingerprint ?? "", path);
-        const bookSettingsRead = loadBookSettings(bookKey);
         const { layout, spread, viewport_width: viewportWidth, viewport_height: viewportHeight } = bookInfo.metadata;
         const shiftAvailable = canShiftFixedSpread(bookInfo.spine, layout);
         const viewChoosable = canChooseFixedView(bookInfo.spine, layout);
@@ -150,6 +142,7 @@ export function useBookSession(ctxRef: React.RefObject<BookSessionContext>) {
         const { title, author } = bookInfo.metadata;
         // 表示用の著者の一覧。記録や識別子には使わない (それは上の `author`)
         const authors = bookInfo.metadata.authors ?? [];
+        const bookKey = choiceKey(bookInfo.fingerprint ?? "", path);
 
         // 前に読んだことがあれば前回読んだところと、付けた印。どちらも、ファイルが
         // 前にあった場所で、指紋から見つかることがある。ほかの端末の記録は Rust 側が
@@ -163,15 +156,21 @@ export function useBookSession(ctxRef: React.RefObject<BookSessionContext>) {
           // 共有ファイルにも書く。Library と、ほかの端末の最近読んだ本が全員を出せるように
           authors,
         };
-        let records: BookRecords = { state: null, annotations: null };
-        try {
-          records = await openBookRecords(opened);
-        } catch (err) {
-          // 記録を読めなくても、本は最初から開ける
-          console.error("Failed to read the records of the book:", err);
-        }
-        const bookSettings = await bookSettingsRead;
+        // 最初の章・読書記録・本ごとの設定はどれも書誌だけで始められるので並べて待つ
+        const [firstChapter, records, bookSettings] = await Promise.all([
+          getChapter(path, 0),
+          openBookRecords(opened).catch((err): BookRecords => {
+            // 記録を読めなくても、本は最初から開ける
+            console.error("Failed to read the records of the book:", err);
+            return { state: null, annotations: null };
+          }),
+          loadBookSettings(bookKey),
+        ]);
         if (superseded()) return abandon();
+        ctx.cacheChapter(0, firstChapter);
+
+        // 本が求めるレイアウトと、前回利用者が逆の向きにしたなら、そのときの選択
+        const own = detectWritingMode(bookInfo.metadata, firstChapter.content ?? "");
         const { writingMode, pageDirection } = chooseWritingMode(own, bookSettings.writingMode);
         const reverseDirection = canChangePageDirection && bookSettings.reversePageDirection;
         ctx.reading.openBook(opened, records.state);

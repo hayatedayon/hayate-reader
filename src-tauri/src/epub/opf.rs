@@ -39,27 +39,6 @@ fn viewport_pair(viewport: &str) -> (Option<u32>, Option<u32>) {
     (width, height)
 }
 
-/// `<package>` 要素が本自身のものとして指す `dc:identifier` の id。パッケージは識別子を
-/// 複数並べることがある (ISBN・UUID) が、本を表すのはこれだけ。
-fn unique_identifier_id(xml: &str) -> String {
-    let mut reader = Reader::from_str(xml);
-    reader.config_mut().trim_text(true);
-    loop {
-        match reader.read_event() {
-            Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) if e.name().as_ref() == "package" => {
-                return e
-                    .attributes()
-                    .flatten()
-                    .find(|attr| attr.key.as_ref() == "unique-identifier")
-                    .map(|attr| attr.value.to_string())
-                    .unwrap_or_default();
-            }
-            Ok(Event::Eof) => return String::new(),
-            _ => {}
-        }
-    }
-}
-
 /// `<manifest><item>` を読み、id を鍵にして `manifest` に入れる。`properties` のうち
 /// 2 つはほかで尋ねられることにも答えるので、ここで拾っておく。`nav` はナビゲーション文書
 /// ([`super::toc`])、`cover-image` は表紙を指す。
@@ -153,72 +132,10 @@ fn build_spine(
         .collect()
 }
 
-/// 値を要素の文字で持つ `<meta>` を当てる。
-/// `<meta property="rendition:layout">pre-paginated</meta>` という EPUB 3 の形。属性の形
-/// (`content="..."`) は文書を読みながらその場で扱う。こちらは別に一巡りが要る。そちらでは
-/// `<meta>` の文字を集めないため。
-fn read_text_meta_properties(xml: &str, metadata: &mut EpubMetadata, creator_ids: &[String]) {
-    let mut reader = Reader::from_str(xml);
-    reader.config_mut().trim_text(true);
-    let mut property = String::new();
-    let mut refines = String::new();
-    let mut in_meta = false;
-
-    loop {
-        match reader.read_event() {
-            Ok(Event::Start(ref e)) => {
-                if local_name(e.name().as_ref()) == "meta" {
-                    in_meta = true;
-                    property = e
-                        .attributes()
-                        .flatten()
-                        .find(|attr| attr.key.as_ref() == "property")
-                        .map(|attr| attr.value.to_string())
-                        .unwrap_or_default();
-                    refines = e
-                        .attributes()
-                        .flatten()
-                        .find(|attr| attr.key.as_ref() == "refines")
-                        .map(|attr| attr.value.to_string())
-                        .unwrap_or_default();
-                }
-            }
-            Ok(Event::Text(ref e)) if in_meta => {
-                let text = text_content(e).trim().to_string();
-                if property == "role" {
-                    // 著者の役割 (EPUB 3)。`refines="#id"` が指す dc:creator の役割にする。
-                    // opf:role と両方あれば、こちらが優先
-                    if let Some(id) = refines.strip_prefix('#') {
-                        if let Some(at) = creator_ids.iter().position(|c| !c.is_empty() && c == id)
-                        {
-                            if let Some(creator) = metadata.authors.get_mut(at) {
-                                creator.role = normalize_role(&text);
-                            }
-                        }
-                    }
-                } else if property == "dcterms:modified" {
-                    metadata.modified = text;
-                } else if !property.is_empty() {
-                    EpubParser::apply_meta_property(metadata, &property, &text);
-                }
-            }
-            Ok(Event::End(ref e)) => {
-                if local_name(e.name().as_ref()) == "meta" {
-                    in_meta = false;
-                    property.clear();
-                    refines.clear();
-                }
-            }
-            Ok(Event::Eof) => break,
-            _ => {}
-        }
-    }
-}
-
 /// 名前空間の接頭辞を除いた要素の名前。パッケージ文書は要素に接頭辞を付けることも
 /// 付けないこともあり (`<dc:title>` と `<title>`)、quick-xml は書かれたとおりの名前を返す。
-fn local_name(name: &str) -> String {
-    name.rsplit(':').next().unwrap_or(name).to_string()
+fn local_name(name: &str) -> &str {
+    name.rsplit(':').next().unwrap_or(name)
 }
 
 impl EpubParser {
@@ -280,6 +197,18 @@ impl EpubParser {
     }
 
     pub(super) fn parse_opf(&mut self, xml: &str) -> Result<ParsedOpf, String> {
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum MetaElement {
+            None,
+            Title,
+            Creator,
+            Language,
+            Publisher,
+            Description,
+            Identifier,
+            Meta,
+        }
+
         // trim_text はしない。要素の文字は実体参照で分かれた断片で届き、断片ごとに
         // 切り詰めると間の空白が消える
         let mut reader = Reader::from_str(xml);
@@ -289,7 +218,7 @@ impl EpubParser {
         let mut manifest: HashMap<String, ManifestItem> = HashMap::new();
         // 先にスパインの参照を集め、マニフェストが出来上がってからスパインを組む
         let mut spine_refs: Vec<(String, bool, Vec<String>)> = Vec::new(); // (idref, linear, properties)
-        let mut current_element = String::new();
+        let mut current_element = MetaElement::None;
         let mut in_metadata = false;
         let mut current_id = String::new();
         let mut current_text = String::new();
@@ -297,21 +226,33 @@ impl EpubParser {
         // (EPUB 3 の `<meta refines="#id" property="role">` が、役割をあとから足すときの宛先)
         let mut current_creator = (String::new(), String::new());
         let mut creator_ids: Vec<String> = Vec::new();
-
-        // 複数あるかもしれない dc:identifier のうち、どれが本自身のものか。<package> が持ち、
-        // 識別子はその後に来るので、先に読んでおく。
-        let unique_identifier_id = unique_identifier_id(xml);
+        // `<package>` が指す主な dc:identifier の id。識別子より前に来るので同じ一巡りで拾う
+        let mut unique_identifier_id = String::new();
+        // EPUB 3 の `<meta property="...">値</meta>`。1 回の走査で集め、ループ後に当てて
+        // 従来の属性型 `<meta>` との優先順および `refines` 参照を保つ
+        let mut meta_property = String::new();
+        let mut meta_refines = String::new();
+        let mut pending_roles: Vec<(String, String)> = Vec::new();
+        let mut pending_text_metas: Vec<(String, String)> = Vec::new();
 
         loop {
             match reader.read_event() {
                 Ok(Event::Start(ref e)) => {
-                    let local_name = local_name(e.name().as_ref());
+                    if e.name().as_ref() == "package" && unique_identifier_id.is_empty() {
+                        if let Some(attr) = e
+                            .attributes()
+                            .flatten()
+                            .find(|attr| attr.key.as_ref() == "unique-identifier")
+                        {
+                            unique_identifier_id = attr.value.to_string();
+                        }
+                    }
 
-                    match local_name.as_str() {
+                    match local_name(e.name().as_ref()) {
                         "metadata" => in_metadata = true,
                         "identifier" if in_metadata => {
-                            current_element = "identifier".to_string();
-                            current_id = String::new();
+                            current_element = MetaElement::Identifier;
+                            current_id.clear();
                             for attr in e.attributes().flatten() {
                                 if attr.key.as_ref() == "id" {
                                     current_id = attr.value.to_string();
@@ -319,7 +260,7 @@ impl EpubParser {
                             }
                         }
                         "creator" if in_metadata => {
-                            current_element = "creator".to_string();
+                            current_element = MetaElement::Creator;
                             current_creator = (String::new(), String::new());
                             for attr in e.attributes().flatten() {
                                 match attr.key.as_ref() {
@@ -332,11 +273,21 @@ impl EpubParser {
                                 }
                             }
                         }
-                        "title" | "language" | "publisher" | "description" if in_metadata => {
-                            current_element = local_name.to_string();
-                        }
+                        "title" if in_metadata => current_element = MetaElement::Title,
+                        "language" if in_metadata => current_element = MetaElement::Language,
+                        "publisher" if in_metadata => current_element = MetaElement::Publisher,
+                        "description" if in_metadata => current_element = MetaElement::Description,
                         "meta" if in_metadata => {
-                            current_element = "meta".to_string();
+                            current_element = MetaElement::Meta;
+                            meta_property.clear();
+                            meta_refines.clear();
+                            for attr in e.attributes().flatten() {
+                                match attr.key.as_ref() {
+                                    "property" => meta_property = attr.value.to_string(),
+                                    "refines" => meta_refines = attr.value.to_string(),
+                                    _ => {}
+                                }
+                            }
                         }
                         "spine" => {
                             // page-progression-direction を調べる
@@ -364,20 +315,30 @@ impl EpubParser {
                     }
                 }
                 Ok(Event::Empty(ref e)) => {
-                    let local_name = local_name(e.name().as_ref());
+                    if e.name().as_ref() == "package" && unique_identifier_id.is_empty() {
+                        if let Some(attr) = e
+                            .attributes()
+                            .flatten()
+                            .find(|attr| attr.key.as_ref() == "unique-identifier")
+                        {
+                            unique_identifier_id = attr.value.to_string();
+                        }
+                    }
 
-                    if local_name == "item" {
+                    let tag = e.name();
+                    let name = local_name(tag.as_ref());
+
+                    if name == "item" {
                         add_manifest_item(e, &mut manifest, &mut self.nav_href, &mut metadata);
-                    } else if local_name == "itemref" {
+                    } else if name == "itemref" {
                         spine_refs.extend(parse_itemref(e));
-                    } else if local_name == "meta" && in_metadata {
+                    } else if name == "meta" && in_metadata {
                         // rendition のプロパティと、そのほかの meta 要素を解析する
                         let mut property = String::new();
                         let mut content = String::new();
                         for attr in e.attributes().flatten() {
                             match attr.key.as_ref() {
-                                "property" => property = attr.value.to_string(),
-                                "name" => property = attr.value.to_string(),
+                                "property" | "name" => property = attr.value.to_string(),
                                 "content" => content = attr.value.to_string(),
                                 _ => {}
                             }
@@ -390,55 +351,76 @@ impl EpubParser {
                         }
                     }
                 }
-                Ok(Event::Text(ref e)) if in_metadata && !current_element.is_empty() => {
+                Ok(Event::Text(ref e)) if in_metadata && current_element != MetaElement::None => {
                     current_text.push_str(&text_content(e));
                 }
-                Ok(Event::GeneralRef(ref e)) if in_metadata && !current_element.is_empty() => {
+                Ok(Event::GeneralRef(ref e))
+                    if in_metadata && current_element != MetaElement::None =>
+                {
                     current_text.push_str(&reference_text(e));
                 }
                 Ok(Event::End(ref e)) => {
-                    // 要素の文字はここで初めてそろう
-                    let text = collapse_whitespace(&current_text);
-                    if !text.is_empty() {
-                        match current_element.as_str() {
-                            "title" if metadata.title.is_empty() => metadata.title = text,
-                            "creator" => {
-                                if metadata.author.is_empty() {
-                                    metadata.author = text.clone();
+                    if current_element == MetaElement::Meta {
+                        let text = current_text.trim();
+                        if !text.is_empty() {
+                            if meta_property == "role" {
+                                if let Some(id) = meta_refines.strip_prefix('#') {
+                                    pending_roles.push((id.to_string(), text.to_string()));
                                 }
-                                if metadata.authors.len() < MAX_CREATORS {
-                                    metadata.authors.push(Creator {
-                                        name: text.chars().take(MAX_CREATOR_CHARS).collect(),
-                                        role: std::mem::take(&mut current_creator.1),
-                                    });
-                                    creator_ids.push(std::mem::take(&mut current_creator.0));
+                            } else if meta_property == "dcterms:modified" {
+                                metadata.modified = text.to_string();
+                            } else if !meta_property.is_empty() {
+                                pending_text_metas
+                                    .push((std::mem::take(&mut meta_property), text.to_string()));
+                            }
+                        }
+                        meta_property.clear();
+                        meta_refines.clear();
+                    } else if current_element != MetaElement::None {
+                        // 要素の文字はここで初めてそろう
+                        let text = collapse_whitespace(&current_text);
+                        if !text.is_empty() {
+                            match current_element {
+                                MetaElement::Title if metadata.title.is_empty() => {
+                                    metadata.title = text;
                                 }
+                                MetaElement::Creator => {
+                                    if metadata.author.is_empty() {
+                                        metadata.author = text.clone();
+                                    }
+                                    if metadata.authors.len() < MAX_CREATORS {
+                                        metadata.authors.push(Creator {
+                                            name: text.chars().take(MAX_CREATOR_CHARS).collect(),
+                                            role: std::mem::take(&mut current_creator.1),
+                                        });
+                                        creator_ids.push(std::mem::take(&mut current_creator.0));
+                                    }
+                                }
+                                MetaElement::Language if metadata.language.is_empty() => {
+                                    metadata.language = text;
+                                }
+                                MetaElement::Publisher if metadata.publisher.is_empty() => {
+                                    metadata.publisher = text;
+                                }
+                                MetaElement::Description if metadata.description.is_empty() => {
+                                    metadata.description = text;
+                                }
+                                // unique-identifier に合えば、主な識別子にする
+                                MetaElement::Identifier
+                                    if current_id == unique_identifier_id
+                                        || metadata.identifier.is_empty() =>
+                                {
+                                    metadata.identifier = text;
+                                }
+                                _ => {}
                             }
-                            "language" if metadata.language.is_empty() => {
-                                metadata.language = text;
-                            }
-                            "publisher" if metadata.publisher.is_empty() => {
-                                metadata.publisher = text;
-                            }
-                            "description" if metadata.description.is_empty() => {
-                                metadata.description = text;
-                            }
-                            // unique-identifier に合えば、主な識別子にする
-                            "identifier"
-                                if current_id == unique_identifier_id
-                                    || metadata.identifier.is_empty() =>
-                            {
-                                metadata.identifier = text;
-                            }
-                            _ => {}
                         }
                     }
 
-                    let local_name = local_name(e.name().as_ref());
-                    if local_name == "metadata" {
+                    if local_name(e.name().as_ref()) == "metadata" {
                         in_metadata = false;
                     }
-                    current_element.clear();
+                    current_element = MetaElement::None;
                     current_id.clear();
                     current_text.clear();
                 }
@@ -448,9 +430,18 @@ impl EpubParser {
             }
         }
 
-        // <meta property="..."> は値を content 属性ではなく要素の文字で持つ。その形には別の
-        // 一巡りが要る (関数を参照)。
-        read_text_meta_properties(xml, &mut metadata, &creator_ids);
+        // 著者の役割 (EPUB 3)。`refines="#id"` が指す dc:creator の役割にする。
+        // opf:role と両方あれば、こちらが優先
+        for (id, role_text) in pending_roles {
+            if let Some(at) = creator_ids.iter().position(|c| !c.is_empty() && c == &id) {
+                if let Some(creator) = metadata.authors.get_mut(at) {
+                    creator.role = normalize_role(&role_text);
+                }
+            }
+        }
+        for (property, value) in pending_text_metas {
+            Self::apply_meta_property(&mut metadata, &property, &value);
+        }
 
         let spine = build_spine(spine_refs, &manifest);
 

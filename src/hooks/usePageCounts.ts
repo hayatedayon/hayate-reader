@@ -9,7 +9,7 @@
 // 区切りを変えるため。鍵が変わったら数を捨てて測り直す。セッションの番号で、
 // 動いている途中の測定は、新しい鍵に対して書かずに結果を捨てる。
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChapterContent } from "../types/epub";
 import type { ThemeSettings } from "./useTheme";
 import { chapterIsImageOnly } from "../reader/content";
@@ -65,6 +65,26 @@ export function usePageCounts(ctxRef: React.RefObject<PageCountsContext>) {
   const sessionRef = useRef<number>(0);
   const runningRef = useRef<boolean>(false);
   const hostRef = useRef<HTMLDivElement | null>(null);
+  /** 測定中の iframe とタイマーをすぐ片付けるための解除関数 */
+  const activeCleanupsRef = useRef<Set<() => void>>(new Set());
+
+  const cancelActiveMeasurements = useCallback(() => {
+    const active = activeCleanupsRef.current;
+    if (active.size === 0) return;
+    const cleanups = Array.from(active);
+    active.clear();
+    for (const cancel of cleanups) cancel();
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      sessionRef.current += 1;
+      runningRef.current = false;
+      cancelActiveMeasurements();
+      hostRef.current?.remove();
+      hostRef.current = null;
+    };
+  }, [cancelActiveMeasurements]);
 
   const publish = useCallback(() => {
     setPageCounts([...countsRef.current]);
@@ -89,11 +109,12 @@ export function usePageCounts(ctxRef: React.RefObject<PageCountsContext>) {
       runningRef.current = false;
       keyRef.current = key;
       countsRef.current = new Array<number | undefined>(ctxRef.current.totalChapters).fill(undefined);
+      cancelActiveMeasurements();
       hostRef.current?.remove();
       hostRef.current = null;
       publish();
     },
-    [ctxRef, publish]
+    [ctxRef, cancelActiveMeasurements, publish]
   );
 
   /**
@@ -141,6 +162,7 @@ export function usePageCounts(ctxRef: React.RefObject<PageCountsContext>) {
         const finish = (frame: HTMLIFrameElement, count: number) => {
           if (done) return;
           done = true;
+          activeCleanupsRef.current.delete(cancel);
           if (timer) clearTimeout(timer);
           cleanupIframe(frame);
           resolve(count);
@@ -151,19 +173,23 @@ export function usePageCounts(ctxRef: React.RefObject<PageCountsContext>) {
           paneWidth,
           language: ctxRef.current.language,
         });
+        const cancel = () => finish(iframe, 1);
+        activeCleanupsRef.current.add(cancel);
         // 画面に出すビューは load の後 2 フレーム待つ (views.ts) が、数えるだけなら描くのを
-        // 待たなくてよい。load の時点で画像はそろっている。測ると組み方が決まり、組むときに
-        // 要ったフォントの読み込みが始まるので、それを待ってから測り直す。章ごとに 2
+        // 待たなくてよい。load の時点で画像はそろっている。軽いレイアウト参照で組み方と必要な
+        // フォントの読み込みを始め、読み込みが終わってから 1 回だけページを数える。章ごとに 2
         // フレーム (約 33ms) 待たずに済む
         iframe.addEventListener("load", () => {
-          calculateTotalPages(iframe, writingMode);
+          if (done) return;
+          void iframe.contentDocument?.getElementById("epub-content-wrapper")?.scrollWidth;
           const fonts = iframe.contentDocument?.fonts;
-          void (fonts ? fonts.ready : Promise.resolve()).then(
-            () => finish(iframe, calculateTotalPages(iframe, writingMode)),
-            () => finish(iframe, calculateTotalPages(iframe, writingMode))
-          );
+          const measureAndFinish = () => {
+            if (done) return;
+            finish(iframe, calculateTotalPages(iframe, writingMode));
+          };
+          void (fonts ? fonts.ready : Promise.resolve()).then(measureAndFinish, measureAndFinish);
         });
-        timer = setTimeout(() => finish(iframe, 1), MEASURE_TIMEOUT_MS);
+        timer = setTimeout(cancel, MEASURE_TIMEOUT_MS);
         host.appendChild(iframe);
       });
     },

@@ -8,6 +8,7 @@ import {
   cleanupIframe,
   createChapterIframe,
   destroyView,
+  hoverTargetAt,
   imageSourceAt,
   measureFixedBlock,
   paneSide,
@@ -121,6 +122,40 @@ describe("imageSourceAt", () => {
     image.getBoundingClientRect = () => new DOMRect(0, 0, 300, 400);
     right.doc.elementFromPoint = () => image;
     expect(imageSourceAt([left.iframe, right.iframe], 450, 10)).toBe("blob:book/1");
+  });
+
+  it("resolves hover targets (note, image, link) with a single elementFromPoint call", () => {
+    const { iframe, doc } = frame(
+      `<a id="note" epub:type="noteref" href="#n1">1</a>` +
+        `<a id="imglink" href="ch2.xhtml"><img id="pic" src="book-resource://localhost/t/a.png"/></a>` +
+        `<a id="link" href="ch2.xhtml">次章</a>` +
+        `<p id="plain">本文</p>`
+    );
+    const pic = doc.getElementById("pic")!;
+    pic.getBoundingClientRect = () => new DOMRect(0, 0, 300, 400);
+    let currentHit: Element | null = null;
+    const hitSpy = vi.fn(() => currentHit);
+    doc.elementFromPoint = hitSpy;
+    const opts = { allowImage: true, chapterHrefOf: () => "text/ch1.xhtml" };
+
+    currentHit = doc.getElementById("note");
+    expect(hoverTargetAt([iframe], 20, 20, opts)).toBe("note");
+    expect(hitSpy).toHaveBeenCalledTimes(1);
+
+    // リンクの中の大きな画像は画像が優先、固定ページ (allowImage: false) ではリンクになる
+    currentHit = pic;
+    expect(hoverTargetAt([iframe], 20, 20, opts)).toBe("image");
+    expect(hitSpy).toHaveBeenCalledTimes(2);
+    expect(hoverTargetAt([iframe], 20, 20, { ...opts, allowImage: false })).toBe("link");
+    expect(hitSpy).toHaveBeenCalledTimes(3);
+
+    currentHit = doc.getElementById("link");
+    expect(hoverTargetAt([iframe], 20, 20, opts)).toBe("link");
+    expect(hitSpy).toHaveBeenCalledTimes(4);
+
+    currentHit = doc.getElementById("plain");
+    expect(hoverTargetAt([iframe], 20, 20, opts)).toBeNull();
+    expect(hitSpy).toHaveBeenCalledTimes(5);
   });
 });
 
