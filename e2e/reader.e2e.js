@@ -4000,17 +4000,13 @@ describe("reading a comic as one column", () => {
     expect(event).toEqual({ prevented: true, focusX: expect.closeTo(width / 2, -1) });
     await waitFor(page, `document.querySelector('.page-zoom-percent')?.textContent === '200%'`);
     expect(await page.evaluate(`parseFloat(document.querySelector('.scroll-track').style.width)`)).toBeCloseTo(width * 2, 0);
-    const geometry = `(() => {
-      const host = ${host};
-      return { left: host.scrollLeft, width: host.clientWidth, scrollWidth: host.scrollWidth };
-    })()`;
-    expect(await page.evaluate(geometry)).toEqual({
-      left: expect.closeTo(width / 2, -1),
-      width,
-      scrollWidth: width * 2,
-    });
+    // 倍率の表示が更新されても、WebView2 ではスクロール幅と横位置が次の描画で確定する。
+    const { left } = await waitFor(page, `(() => {
+      const { scrollLeft, clientWidth, scrollWidth } = ${host};
+      return clientWidth === ${width} && scrollWidth === ${width * 2}
+        && Math.abs(scrollLeft - ${width / 2}) < 5 && { left: scrollLeft };
+    })()`);
     // ← → は横にはみ出している間は横へ動かす
-    const left = await page.evaluate(`${host}.scrollLeft`);
     await pressKey("ArrowRight");
     await waitFor(page, `${host}.scrollLeft > ${left}`);
     await pressKey("+");
