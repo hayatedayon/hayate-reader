@@ -17,7 +17,7 @@
 //     ファイルを読むことはない。フォルダとファイルは利用者だけのもの
 
 use std::fs;
-use std::io::Write;
+use std::io::{self, BufRead, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use serde::de::{
@@ -68,14 +68,33 @@ pub fn is_newer_error(err: &std::io::Error) -> bool {
 /// (欄を読み飛ばすだけで、中身を貯めない)。型が合わない `version` は新しいとはみなさず、
 /// 本来の読み込みで使えないものになる
 pub fn newer_version(data: &[u8], known: u32) -> Option<u64> {
+    newer_version_in(io::Cursor::new(data), known)
+}
+
+/// ストリームから `known` より新しい `version` を持つかを調べる。ファイル全体をメモリに載せずに
+/// 判定できる
+fn newer_version_in<R: BufRead>(mut reader: R, known: u32) -> Option<u64> {
     #[derive(serde::Deserialize)]
     struct Probe {
         version: Option<serde_json::Value>,
     }
-    if data.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
-        return None;
+    loop {
+        let buf = reader.fill_buf().ok()?;
+        if buf.is_empty() {
+            return None;
+        }
+        if let Some(pos) = buf.iter().position(|b| !b.is_ascii_whitespace()) {
+            let first = buf[pos];
+            reader.consume(pos);
+            if first != b'{' {
+                return None;
+            }
+            break;
+        }
+        let len = buf.len();
+        reader.consume(len);
     }
-    let probe: Probe = serde_json::from_slice(data).ok()?;
+    let probe: Probe = serde_json::from_reader(reader).ok()?;
     probe.version?.as_u64().filter(|v| *v > u64::from(known))
 }
 
@@ -328,6 +347,84 @@ impl<'de, A: MapAccess<'de>> MapAccess<'de> for VersionCheckMapAccess<'_, A> {
     }
 }
 
+/// 読み取りバイト数を上限までに制限するラッパ。ファイル全体をメモリに載せずに上限を守る
+struct LimitedReader<R> {
+    inner: R,
+    remaining: u64,
+    exceeded: bool,
+}
+
+impl<R: Read> LimitedReader<R> {
+    fn new(inner: R, limit: u64) -> Self {
+        Self {
+            inner,
+            remaining: limit,
+            exceeded: false,
+        }
+    }
+}
+
+impl<R: Read> Read for LimitedReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.exceeded {
+            return Err(io::Error::other("file size exceeded limit while reading"));
+        }
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        if self.remaining == 0 {
+            let mut probe = [0u8; 1];
+            if self.inner.read(&mut probe)? > 0 {
+                self.exceeded = true;
+                return Err(io::Error::other("file size exceeded limit while reading"));
+            }
+            return Ok(0);
+        }
+        let max = (buf.len() as u64).min(self.remaining) as usize;
+        let read = self.inner.read(&mut buf[..max])?;
+        self.remaining -= read as u64;
+        Ok(read)
+    }
+}
+
+/// 書き出しバイト数を上限までに制限するラッパ。大きな JSON を丸ごとメモリに載せずに上限を守る
+struct LimitedWriter<W> {
+    inner: W,
+    remaining: u64,
+    exceeded: bool,
+}
+
+impl<W: Write> LimitedWriter<W> {
+    fn new(inner: W, limit: u64) -> Self {
+        Self {
+            inner,
+            remaining: limit,
+            exceeded: false,
+        }
+    }
+}
+
+impl<W: Write> Write for LimitedWriter<W> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if self.exceeded || bytes.len() as u64 > self.remaining {
+            self.exceeded = true;
+            return Err(io::Error::new(
+                io::ErrorKind::StorageFull,
+                "JSON data exceeds its size limit",
+            ));
+        }
+        let written = self.inner.write(bytes)?;
+        self.remaining -= written as u64;
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+const STREAM_BUF_BYTES: usize = 64 * 1024;
+
 fn read_checked<T: DeserializeOwned + Default>(
     file: &Path,
     max_bytes: u64,
@@ -344,14 +441,34 @@ fn read_checked<T: DeserializeOwned + Default>(
     if meta.len() > max_bytes {
         return Err(ReadError::Unusable(format!("{} bytes", meta.len())));
     }
-    let data = fs::read(file).map_err(ReadError::Io)?;
+    let mut handle = fs::File::open(file).map_err(ReadError::Io)?;
+    let opened_meta = handle.metadata().map_err(ReadError::Io)?;
+    if !opened_meta.file_type().is_file() {
+        return Err(ReadError::Unusable("not a regular file".into()));
+    }
+    if opened_meta.len() > max_bytes {
+        return Err(ReadError::Unusable(format!("{} bytes", opened_meta.len())));
+    }
+
     let Some(known) = known else {
-        return serde_json::from_slice(&data).map_err(|err| ReadError::Unusable(err.to_string()));
+        let mut reader =
+            BufReader::with_capacity(STREAM_BUF_BYTES, LimitedReader::new(&handle, max_bytes));
+        let mut de = serde_json::Deserializer::from_reader(&mut reader);
+        return match T::deserialize(&mut de).and_then(|value| de.end().map(|()| value)) {
+            Ok(value) => Ok(value),
+            Err(_) if reader.get_ref().exceeded => {
+                Err(ReadError::Unusable(format!("over {max_bytes} bytes")))
+            }
+            Err(err) if err.is_io() => Err(ReadError::Io(err.into())),
+            Err(err) => Err(ReadError::Unusable(err.to_string())),
+        };
     };
 
     let mut probe = VersionProbe::default();
+    let mut reader =
+        BufReader::with_capacity(STREAM_BUF_BYTES, LimitedReader::new(&handle, max_bytes));
     let parsed = (|| -> Result<T, serde_json::Error> {
-        let mut de = serde_json::Deserializer::from_slice(&data);
+        let mut de = serde_json::Deserializer::from_reader(&mut reader);
         let value = T::deserialize(TopLevelVersionCheck {
             de: &mut de,
             probe: &mut probe,
@@ -359,6 +476,8 @@ fn read_checked<T: DeserializeOwned + Default>(
         de.end()?;
         Ok(value)
     })();
+    let exceeded = reader.get_ref().exceeded;
+    drop(reader);
 
     match parsed {
         Ok(value) => {
@@ -369,9 +488,17 @@ fn read_checked<T: DeserializeOwned + Default>(
             }
             Ok(value)
         }
+        Err(_) if exceeded => Err(ReadError::Unusable(format!("over {max_bytes} bytes"))),
+        Err(err) if err.is_io() => Err(ReadError::Io(err.into())),
         Err(err) => {
-            if let Some(found) = newer_version(&data, known) {
-                return Err(ReadError::Newer(found));
+            if handle.seek(SeekFrom::Start(0)).is_ok() {
+                let probe_reader = BufReader::with_capacity(
+                    STREAM_BUF_BYTES,
+                    LimitedReader::new(&handle, max_bytes),
+                );
+                if let Some(found) = newer_version_in(probe_reader, known) {
+                    return Err(ReadError::Newer(found));
+                }
             }
             Err(ReadError::Unusable(err.to_string()))
         }
@@ -413,8 +540,64 @@ fn for_update<T: Default>(
 
 /// `value` を整形した JSON で書き、ファイルをまるごと置き換える。
 pub fn write_json<T: Serialize>(file: &Path, value: &T) -> std::io::Result<()> {
-    let data = serde_json::to_vec_pretty(value).map_err(std::io::Error::other)?;
-    write_private(file, &data)
+    write_json_within(file, value, u64::MAX)
+}
+
+/// `value` を整形した JSON で一時ファイルへ直接ストリーム書き出しし、ファイルを置き換える。
+/// `max_bytes` を超えた場合は `ErrorKind::StorageFull` を返し、元のファイルは変更しない。
+pub fn write_json_within<T: Serialize>(
+    file: &Path,
+    value: &T,
+    max_bytes: u64,
+) -> std::io::Result<()> {
+    write_json_stream(file, value, max_bytes, true)
+}
+
+/// `value` を詰めた JSON で一時ファイルへ直接ストリーム書き出しし、ファイルを置き換える。
+/// `max_bytes` を超えた場合は `ErrorKind::StorageFull` を返し、元のファイルは変更しない。
+pub fn write_json_compact_within<T: Serialize>(
+    file: &Path,
+    value: &T,
+    max_bytes: u64,
+) -> std::io::Result<()> {
+    write_json_stream(file, value, max_bytes, false)
+}
+
+fn write_json_stream<T: Serialize>(
+    file: &Path,
+    value: &T,
+    max_bytes: u64,
+    pretty: bool,
+) -> std::io::Result<()> {
+    if let Some(dir) = file.parent() {
+        ensure_private_dir(dir)?;
+    }
+    replace_private_file_atomically(file, |handle| {
+        let mut writer = LimitedWriter::new(
+            BufWriter::with_capacity(STREAM_BUF_BYTES, handle),
+            max_bytes,
+        );
+        let result = if pretty {
+            serde_json::to_writer_pretty(&mut writer, value)
+        } else {
+            serde_json::to_writer(&mut writer, value)
+        };
+        if let Err(err) = result {
+            if writer.exceeded {
+                return Err(io::Error::new(
+                    io::ErrorKind::StorageFull,
+                    "JSON data exceeds its size limit",
+                ));
+            }
+            return Err(if err.is_io() {
+                err.into()
+            } else {
+                io::Error::other(err)
+            });
+        }
+        writer.flush()?;
+        Ok(true)
+    })
 }
 
 /// `data` を `file` に書く。フォルダは、この利用者だけのものとして作る。
@@ -461,6 +644,18 @@ pub fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
 /// 一時ファイルに書いてから置き換え、Hayate Library が書きかけのファイルを
 /// 読むことがないようにする。
 pub fn write_private_file_atomically(file: &Path, data: &[u8]) -> std::io::Result<()> {
+    replace_private_file_atomically(file, |handle| {
+        handle.write_all(data)?;
+        Ok(true)
+    })
+}
+
+/// 一時ファイルに準備してから `sync_all` と `rename` で原子的に置き換える。
+/// 途中で失敗・中断した場合は一時ファイルを消し、元のファイルには一切触れない。
+fn replace_private_file_atomically(
+    file: &Path,
+    prepare: impl FnOnce(&mut fs::File) -> std::io::Result<bool>,
+) -> std::io::Result<()> {
     let dir = file.parent().unwrap_or_else(|| Path::new("."));
     let name = file
         .file_name()
@@ -483,14 +678,18 @@ pub fn write_private_file_atomically(file: &Path, data: &[u8]) -> std::io::Resul
 
     let result = (|| {
         let mut handle = options.open(&tmp)?;
-        handle.write_all(data)?;
+        if !prepare(&mut handle)? {
+            return Ok(false);
+        }
         handle.sync_all()?;
-        fs::rename(&tmp, file)
+        drop(handle);
+        fs::rename(&tmp, file)?;
+        Ok(true)
     })();
-    if result.is_err() {
+    if !matches!(result, Ok(true)) {
         let _ = fs::remove_file(&tmp);
     }
-    result
+    result.map(|_| ())
 }
 
 /// 制御文字があると、共有ファイルが両方のアプリにとって読みにくくなる。長さの上限で、本 1
@@ -722,6 +921,24 @@ mod tests {
             let aside: Vec<_> = fs::read_dir(dir.path()).unwrap().flatten().collect();
             assert_eq!(aside.len(), n + 1, "case {n}");
         }
+    }
+
+    #[test]
+    fn streaming_write_enforces_limit_without_touching_existing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("sample.json");
+        write_json(&file, &Sample { value: 7 }).unwrap();
+        let original = fs::read(&file).unwrap();
+
+        let err = write_json_within(&file, &Sample { value: 99 }, 4).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::StorageFull);
+        assert_eq!(fs::read(&file).unwrap(), original);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+
+        let err = write_json_compact_within(&file, &Sample { value: 99 }, 4).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::StorageFull);
+        assert_eq!(fs::read(&file).unwrap(), original);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 }
 

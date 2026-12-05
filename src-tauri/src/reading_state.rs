@@ -503,13 +503,18 @@ fn write_within(
     max_bytes: u64,
 ) -> std::io::Result<()> {
     file.version = FORMAT_VERSION;
-    let data = loop {
-        let data = serde_json::to_vec_pretty(&*file).map_err(std::io::Error::other)?;
-        if data.len() as u64 <= max_bytes || !drop_oldest(file, keep) {
-            break data;
+    let target = file_path(dir);
+    loop {
+        match shared_file::write_json_within(&target, &*file, max_bytes) {
+            Ok(()) => return Ok(()),
+            Err(err) if err.kind() == std::io::ErrorKind::StorageFull => {
+                if !drop_oldest(file, keep) {
+                    return shared_file::write_json(&target, &*file);
+                }
+            }
+            Err(err) => return Err(err),
         }
-    };
-    shared_file::write_private(&file_path(dir), &data)
+    }
 }
 
 /// `keep` 以外で、いちばん前に読んだ本を落とす。もう残っていなければ false。

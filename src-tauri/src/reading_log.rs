@@ -265,14 +265,13 @@ fn add_within(dir: &Path, delta: Delta, max_bytes: u64) -> std::io::Result<bool>
         return Ok(false);
     }
     file.version = FORMAT_VERSION;
-    let data = serde_json::to_vec(&file).map_err(std::io::Error::other)?;
-    if data.len() as u64 > max_bytes {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::StorageFull,
-            "the reading log is full",
-        ));
-    }
-    shared_file::write_private(&file_path(dir), &data)?;
+    shared_file::write_json_compact_within(&file_path(dir), &file, max_bytes).map_err(|err| {
+        if err.kind() == std::io::ErrorKind::StorageFull {
+            std::io::Error::new(std::io::ErrorKind::StorageFull, "the reading log is full")
+        } else {
+            err
+        }
+    })?;
     Ok(true)
 }
 
