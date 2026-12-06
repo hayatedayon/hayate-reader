@@ -199,6 +199,7 @@ function App() {
     dismissChapterError,
     flushPending,
     cleanup,
+    getSessionSeq,
     pageRead,
   } = useEpub(containerRef, settings, showNotice);
   // 変えた設定のファイルへの書き込みを、画面の出入りと閉じるときに結ぶ (./hooks/useSettingsFile.ts)
@@ -227,16 +228,23 @@ function App() {
   }, [setSidebarTab]);
   /** 検索の欄に入れる言葉 (選んだ文字から)。番号は、同じ言葉をもう一度頼まれたと分けるため */
   const [searchRequest, setSearchRequest] = useState<SearchRequest | null>(null);
-  /** 現在の検索結果で開いている一致の位置 (本や検索語が変わると無効) */
-  const [searchHit, setSearchHit] = useState<{ bookPath: string | null; query: string; index: number } | null>(null);
+  /** 現在の検索実行で開いている一致の位置 (本や検索実行が変わると無効) */
+  const [searchHit, setSearchHit] = useState<{ bookPath: string | null; searchId: number; index: number } | null>(
+    null
+  );
   const activeSearchHitIndex =
-    searchHit && searchHit.bookPath === bookPath && searchHit.query === bookSearch.query ? searchHit.index : -1;
+    searchHit &&
+    bookSearch.searchId > 0 &&
+    searchHit.bookPath === bookPath &&
+    searchHit.searchId === bookSearch.searchId
+      ? searchHit.index
+      : -1;
   const handleNavigateSearchHit = useCallback(
     (hit: SearchHit, query: string, index: number) => {
-      setSearchHit({ bookPath, query, index });
+      setSearchHit({ bookPath, searchId: bookSearch.searchId, index });
       goToSearchHit(hit, query);
     },
-    [bookPath, goToSearchHit]
+    [bookPath, bookSearch.searchId, goToSearchHit]
   );
   const stepSearchHit = useCallback(
     (delta: 1 | -1): boolean => {
@@ -248,11 +256,11 @@ function App() {
             ? 0
             : hits.length - 1
           : (activeSearchHitIndex + delta + hits.length) % hits.length;
-      setSearchHit({ bookPath, query: bookSearch.query, index: nextIndex });
+      setSearchHit({ bookPath, searchId: bookSearch.searchId, index: nextIndex });
       goToSearchHit(hits[nextIndex], bookSearch.query);
       return true;
     },
-    [bookSearch.results, bookSearch.query, activeSearchHitIndex, bookPath, goToSearchHit]
+    [bookSearch.results, bookSearch.query, bookSearch.searchId, activeSearchHitIndex, bookPath, goToSearchHit]
   );
   const [pageJumpRequest, setPageJumpRequest] = useState(0);
   const bookSearchRun = bookSearch.search;
@@ -511,8 +519,11 @@ function App() {
     : undefined;
 
   const closeCurrentBook = useCallback(async () => {
+    const sessionSeq = getSessionSeq();
     await flushPending();
-    await cleanup();
+    if (getSessionSeq() !== sessionSeq) return;
+    const closed = await cleanup(sessionSeq);
+    if (!closed) return;
     setIsTocOpen(false);
     setZoomedImage(null);
     setNoteTarget(null);
@@ -520,7 +531,7 @@ function App() {
     setFootnote(null);
     setSearchRequest(null);
     setSearchHit(null);
-  }, [flushPending, cleanup]);
+  }, [getSessionSeq, flushPending, cleanup]);
   const handleCloseBook = useCallback(() => {
     void closeCurrentBook();
   }, [closeCurrentBook]);

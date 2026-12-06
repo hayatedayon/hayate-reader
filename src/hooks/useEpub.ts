@@ -562,7 +562,7 @@ export function useEpub(
     resetPageCounts: (key) => resetPageCounts(key),
   });
 
-  const { loadBook, cleanup } = useBookSession(sessionCtxRef);
+  const { loadBook, cleanup, getSessionSeq } = useBookSession(sessionCtxRef);
 
   // ---- 画面が見るもの ----
 
@@ -724,6 +724,7 @@ export function useEpub(
     flushPending,
     pageRead,
     cleanup,
+    getSessionSeq,
   };
 }
 

@@ -14,6 +14,8 @@ import type { SearchEvent, SearchHit, SearchResults } from "../reader/search";
 export type SearchStatus = "idle" | "searching" | "done" | "error";
 
 export interface BookSearch {
+  /** 検索を実行するたびに増える識別番号 (同じ語を再検索したときも別の結果として区別する) */
+  searchId: number;
   /** 結果の元の問い合わせ */
   query: string;
   status: SearchStatus;
@@ -22,7 +24,7 @@ export interface BookSearch {
   error: ReaderError | null;
 }
 
-const IDLE: BookSearch = { query: "", status: "idle", results: null, error: null };
+const IDLE: BookSearch = { searchId: 0, query: "", status: "idle", results: null, error: null };
 
 export function useBookSearch(bookPath: string | null) {
   // 作ったときの本と一緒に持つ。ほかの本を開いても、消すための effect 無しで古い結果を
@@ -41,7 +43,7 @@ export function useBookSearch(bookPath: string | null) {
         setState({ bookPath, search: IDLE });
         return;
       }
-      setState({ bookPath, search: { query: trimmed, status: "searching", results: null, error: null } });
+      setState({ bookPath, search: { searchId: seq, query: trimmed, status: "searching", results: null, error: null } });
       let hits: SearchHit[] = [];
       const onEvent = new Channel<SearchEvent>();
       onEvent.onmessage = (event) => {
@@ -49,10 +51,10 @@ export function useBookSearch(bookPath: string | null) {
         if (event.kind === "hits") {
           hits = hits.concat(event.hits);
           const results = { hits, truncated: false };
-          setState({ bookPath, search: { query: trimmed, status: "searching", results, error: null } });
+          setState({ bookPath, search: { searchId: seq, query: trimmed, status: "searching", results, error: null } });
         } else {
           const results = { hits, truncated: event.truncated };
-          setState({ bookPath, search: { query: trimmed, status: "done", results, error: null } });
+          setState({ bookPath, search: { searchId: seq, query: trimmed, status: "done", results, error: null } });
         }
       };
       try {
@@ -62,7 +64,7 @@ export function useBookSearch(bookPath: string | null) {
         console.error("Failed to search the book:", err);
         setState({
           bookPath,
-          search: { query: trimmed, status: "error", results: null, error: toReaderError(err) },
+          search: { searchId: seq, query: trimmed, status: "error", results: null, error: toReaderError(err) },
         });
       }
     },

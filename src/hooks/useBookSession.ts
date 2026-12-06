@@ -221,42 +221,55 @@ export function useBookSession(ctxRef: React.RefObject<BookSessionContext>) {
     [ctxRef]
   );
 
-  const cleanup = useCallback(async () => {
-    const ctx = ctxRef.current;
-    // 待っている描画と移動、開いている途中の本を無効にする
-    ctx.invalidateLocation();
-    loadSeqRef.current += 1;
-    loadingPathRef.current = null;
-    ctx.reading.closeBook();
-    ctx.readingLog.closeBook();
-    ctx.annotations.close();
-    ctx.clearBookmarks();
-    ctx.clearHighlights();
-    ctx.resetHistory();
+  const getSessionSeq = useCallback(() => loadSeqRef.current, []);
 
-    ctx.resetViews();
-    ctx.resetPageZoom();
-    ctx.resetScroll();
-    ctx.iframes.forEach(cleanupIframe);
-    ctx.setIframes([]);
-    ctx.resetLoader();
-    ctx.resetPageCounts("");
-
-    const path = ctx.book.bookPath;
-    if (path) {
-      try {
-        await closeBook(path);
-      } catch {
-        // 無視する
+  const cleanup = useCallback(
+    async (expectedSeq?: number): Promise<boolean> => {
+      if (expectedSeq !== undefined && expectedSeq !== loadSeqRef.current) {
+        return false;
       }
-    }
+      const ctx = ctxRef.current;
+      // 待っている描画と移動、開いている途中の本を無効にする
+      ctx.invalidateLocation();
+      const seq = ++loadSeqRef.current;
+      loadingPathRef.current = null;
+      ctx.reading.closeBook();
+      ctx.readingLog.closeBook();
+      ctx.annotations.close();
+      ctx.clearBookmarks();
+      ctx.clearHighlights();
+      ctx.resetHistory();
 
-    ctx.setBook(initialBookState);
-    ctx.setPosition({ chapterIndex: 0, page: 0, totalPages: 1, settled: true });
-    ctx.setNavState(initialNavState);
-    ctx.setChapterError(null);
-    ctx.setLoadingState({ isLoading: false, error: null });
-  }, [ctxRef]);
+      ctx.resetViews();
+      ctx.resetPageZoom();
+      ctx.resetScroll();
+      ctx.iframes.forEach(cleanupIframe);
+      ctx.setIframes([]);
+      ctx.resetLoader();
+      ctx.resetPageCounts("");
+
+      const path = ctx.book.bookPath;
+      if (path) {
+        try {
+          await closeBook(path);
+        } catch {
+          // 無視する
+        }
+      }
+      // 閉じている間に別の本が開かれたら、新しい本の画面を初期化しない
+      if (seq !== loadSeqRef.current) {
+        return false;
+      }
+
+      ctx.setBook(initialBookState);
+      ctx.setPosition({ chapterIndex: 0, page: 0, totalPages: 1, settled: true });
+      ctx.setNavState(initialNavState);
+      ctx.setChapterError(null);
+      ctx.setLoadingState({ isLoading: false, error: null });
+      return true;
+    },
+    [ctxRef]
+  );
 
   useEffect(() => {
     return () => {
@@ -265,5 +278,5 @@ export function useBookSession(ctxRef: React.RefObject<BookSessionContext>) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  return { loadBook, cleanup };
+  return { loadBook, cleanup, getSessionSeq };
 }
