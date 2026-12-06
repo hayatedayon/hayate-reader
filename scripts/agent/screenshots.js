@@ -262,7 +262,7 @@ async function main() {
       await click(page, `.selection-menu .selection-color:nth-child(${color})`);
       await waitFor(page, `document.querySelector('.selection-menu') === null`);
     }
-    await click(page, ".toolbar-left .toolbar-button:nth-child(2)");
+    await click(page, "header.toolbar .toolbar-left > button[aria-controls='sidebar-panel']");
     await click(page, ".sidebar-tabs .sidebar-tab:nth-child(3)");
     await waitFor(page, `document.querySelectorAll('.sidebar .highlight-item, .sidebar li').length >= ${HIGHLIGHTS.length}`);
     await shoot(page, "screenshot-sepia.png");

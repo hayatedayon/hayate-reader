@@ -67,7 +67,7 @@ const VISIBLE_TEXT = `${READING_FRAMES}
   .map((f) => f.contentDocument?.body?.innerText ?? '')
   .join('\\n')`;
 
-const TOC_BUTTON = "header.toolbar .toolbar-left > button:nth-child(2)";
+const TOC_BUTTON = "header.toolbar .toolbar-left > button[aria-controls='sidebar-panel']";
 /** 画像はアプリの book-resource プロトコルから来る (resources.rs) */
 const RESOURCE_URL = /^(book-resource:\/\/localhost|http:\/\/book-resource\.localhost)\//;
 /** 画面の章の画像。それぞれの出どころと、読み込めたか */
