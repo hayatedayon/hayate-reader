@@ -265,12 +265,15 @@ fn add_within(dir: &Path, delta: Delta, max_bytes: u64) -> std::io::Result<bool>
         day.chars = (day.chars + chars).min(MAX_DAY_CHARS);
     }
     for finish in finishes {
-        if book.finishes.len() < MAX_FINISHES
-            && !book
-                .finishes
-                .iter()
-                .any(|existing| existing.day == finish.day)
+        if let Some(existing) = book
+            .finishes
+            .iter_mut()
+            .find(|existing| existing.day == finish.day)
         {
+            if finish.at < existing.at {
+                existing.at = finish.at;
+            }
+        } else if book.finishes.len() < MAX_FINISHES {
             book.finishes.push(finish);
             // 読み終えたら、次の読み通しはまだ始まっていない
             book.restarted = false;
@@ -536,6 +539,23 @@ mod tests {
                 finish("2026-03-01T10:00:00.000Z", "2026-03-01"),
                 finish("2026-03-02T12:00:00.000Z", "2026-03-02"),
             ]
+        );
+    }
+
+    #[test]
+    fn same_day_finishes_keep_the_earliest_regardless_of_insert_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut late = delta(FP, "2026-03-02", 0, 0);
+        late.finishes = vec![finish("2026-03-02T23:30:00.000Z", "2026-03-02")];
+        assert!(add(dir.path(), late).unwrap());
+
+        let mut early = delta(FP, "2026-03-02", 0, 0);
+        early.finishes = vec![finish("2026-03-02T01:00:00.000Z", "2026-03-02")];
+        assert!(add(dir.path(), early).unwrap());
+
+        assert_eq!(
+            read(dir.path()).books[FP].finishes,
+            vec![finish("2026-03-02T01:00:00.000Z", "2026-03-02")]
         );
     }
 
