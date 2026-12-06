@@ -1,0 +1,93 @@
+name: macOS smoke
+
+# macOS の webview には外から操作する口が無いので、e2e の代わりに、配布する dmg からアプリを
+# 取り出して起動し、落ちずに画面を描くかを確かめる。画面は撮って成果物に残し、人が見る。
+on:
+  # 試しの段階なので main には置かず、このブランチへの push で動かす。dmg を作った
+  # release.yml の実行の番号は、隣の macos-smoke-run-id.txt に書く。
+  push:
+    branches:
+      - work/macos-smoke
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  smoke:
+    name: Smoke (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            name: macos-arm64
+          - os: macos-15-intel
+            name: macos-x64
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/workflows
+
+      - name: Download the dmg
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: hayate-reader-${{ matrix.name }}
+        run: |
+          set -euo pipefail
+          RUN_ID=$(cat "$GITHUB_WORKSPACE/.github/workflows/macos-smoke-run-id.txt")
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name "$NAME" --dir "$RUNNER_TEMP/dl"
+          ls -la "$RUNNER_TEMP/dl"
+
+      - name: Copy the app out of the dmg
+        run: |
+          set -euo pipefail
+          dmg=$(find "$RUNNER_TEMP/dl" -name '*.dmg' -print -quit)
+          test -n "$dmg"
+          mount=$(hdiutil attach -nobrowse -readonly "$dmg" | awk -F '\t' '/\/Volumes\// {print $NF}' | tail -1)
+          app=$(find "$mount" -maxdepth 1 -name '*.app' -print -quit)
+          cp -R "$app" "$RUNNER_TEMP/"
+          hdiutil detach "$mount"
+          echo "APP=$RUNNER_TEMP/$(basename "$app")" >> "$GITHUB_ENV"
+
+      - name: Show the versions in Info.plist
+        run: |
+          set -euo pipefail
+          plist="$APP/Contents/Info.plist"
+          for key in CFBundleShortVersionString CFBundleVersion LSMinimumSystemVersion; do
+            printf '%s = %s\n' "$key" "$(/usr/libexec/PlistBuddy -c "Print :$key" "$plist" 2>/dev/null || echo '(none)')"
+          done
+          sw_vers
+          uname -m
+
+      - name: Launch the app and take a screenshot
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/out"
+          exe="$APP/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Contents/Info.plist")"
+          "$exe" > "$RUNNER_TEMP/out/app.log" 2>&1 &
+          pid=$!
+          sleep 20
+          if ! kill -0 "$pid" 2>/dev/null; then
+            echo "::error::The app exited within 20 seconds"
+            cat "$RUNNER_TEMP/out/app.log"
+            exit 1
+          fi
+          # 画面を撮る権限がランナーに無ければ、撮れないことを記録して続ける
+          screencapture -x "$RUNNER_TEMP/out/screen.png" || echo "::warning::screencapture failed"
+          osascript -e 'tell application "System Events" to get name of every window of (every process whose unix id is '"$pid"')' \
+            > "$RUNNER_TEMP/out/windows.txt" 2>&1 || true
+          kill "$pid" || true
+          sleep 2
+          ls -la "$RUNNER_TEMP/out"
+
+      - name: Upload the screenshot and log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-smoke-${{ matrix.name }}
+          retention-days: 3
+          path: ${{ runner.temp }}/out
