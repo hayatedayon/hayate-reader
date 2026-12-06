@@ -7,6 +7,7 @@
 //! ([`crate::zip_book`])。
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::aozora::AozoraBook;
@@ -14,15 +15,104 @@ use crate::comic::ComicBook;
 use crate::epub::types::{ChapterContent, EpubBookInfo};
 use crate::epub::{EpubParser, OpenEpub};
 use crate::error::UserError;
-use crate::resources::{ArchiveResources, Servable};
+use crate::resources::{ArchiveResources, ResourceTokens, Servable};
+use crate::search::ChapterTexts;
 use crate::zip_book::{self, ZipBook, ZipError};
+
+struct OpenEntry {
+    open_id: u64,
+    book: Arc<Mutex<OpenBook>>,
+}
 
 /// アプリが開いている本。開いたときのパスごと。
 ///
 /// 本はそれぞれ自分のロックを持ち、マップのロックは本を 1 冊見つける間だけ持つ。章の
 /// 読み込み (展開し、画像を埋め込む) には時間がかかり、ほかの本を開いたり閉じたりするのを
-/// 待たせてはならない。
-pub type BookStore = Mutex<HashMap<String, Arc<Mutex<OpenBook>>>>;
+/// 待たせてはならない。また開いた回ごとの `open_id` を持ち、遅れて届いた古い `close_book` が
+/// 開き直した同じ本やリソース用トークンを消さないようにする。
+#[derive(Default)]
+pub struct BookStore {
+    next_id: AtomicU64,
+    books: Mutex<HashMap<String, OpenEntry>>,
+}
+
+impl BookStore {
+    pub fn get(&self, path: &str) -> Result<Option<Arc<Mutex<OpenBook>>>, UserError> {
+        let books = self.books.lock().map_err(UserError::internal)?;
+        Ok(books.get(path).map(|entry| Arc::clone(&entry.book)))
+    }
+
+    /// 開いた本を登録し、発行した `open_id` を返す。`tokens` / `texts` の更新も同じロックの
+    /// 内側で行い、遅れて届いた古い `close_book` と競合しないようにする
+    pub fn register(
+        &self,
+        path: String,
+        mut book: OpenBook,
+        resources: Option<ArchiveResources>,
+        tokens: &ResourceTokens,
+        texts: &ChapterTexts,
+    ) -> Result<u64, UserError> {
+        let (open_id, previous) = {
+            let mut books = self.books.lock().map_err(UserError::internal)?;
+            let open_id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
+            texts.forget(&path);
+            match resources {
+                Some(served) => {
+                    let token = tokens
+                        .issue(&path, served)
+                        .ok_or_else(|| UserError::internal("resource tokens poisoned"))?;
+                    book.serve_resources_from(crate::resources::base_url(&token));
+                }
+                None => tokens.revoke(&path),
+            }
+            let previous = books.insert(
+                path,
+                OpenEntry {
+                    open_id,
+                    book: Arc::new(Mutex::new(book)),
+                },
+            );
+            (open_id, previous)
+        };
+        if previous.is_some() {
+            drop(previous);
+            crate::memory::release_when_idle();
+        }
+        Ok(open_id)
+    }
+
+    /// `open_id` が指定されていれば、その世代の本だけを外す。すでに同じパスが開き直されて
+    /// 別の `open_id` になっていれば何もせず `false` を返す
+    pub fn close(
+        &self,
+        path: &str,
+        open_id: Option<u64>,
+        tokens: &ResourceTokens,
+        texts: &ChapterTexts,
+    ) -> Result<bool, UserError> {
+        let removed = {
+            let mut books = self.books.lock().map_err(UserError::internal)?;
+            if let Some(expected) = open_id {
+                if books
+                    .get(path)
+                    .is_none_or(|entry| entry.open_id != expected)
+                {
+                    return Ok(false);
+                }
+            }
+            let removed = books.remove(path);
+            tokens.revoke(path);
+            texts.forget(path);
+            removed
+        };
+        let had = removed.is_some();
+        drop(removed);
+        if had {
+            crate::memory::release_when_idle();
+        }
+        Ok(had)
+    }
+}
 
 pub enum OpenBook {
     /// Box に入れる。解析は、青空文庫のテキストのいくつかのフィールドよりずっと大きい
@@ -561,5 +651,61 @@ mod tests {
         assert!(!is_supported("/books/epub"));
         assert!(is_aozora("/books/KOKORO.TXT"));
         assert!(!is_aozora("/books/猫.epub"));
+    }
+
+    #[test]
+    fn a_stale_close_does_not_evict_a_reopened_book_or_its_resource_token() {
+        let file = comic(&[("1.png", png(100, 150)), ("2.png", png(100, 150))], None);
+        let path = file.path().to_str().unwrap().to_string();
+        let store = BookStore::default();
+        let tokens = ResourceTokens::default();
+        let texts = ChapterTexts::default();
+
+        // 1 回目のオープン
+        let (_, book1) = OpenBook::open(&path).unwrap();
+        let res1 = book1.resources(&path);
+        let id1 = store
+            .register(path.clone(), book1, res1, &tokens, &texts)
+            .unwrap();
+
+        // 同じパスを 2 回目として開き直す (1 回目の close より先に到着したケース)
+        let (_, book2) = OpenBook::open(&path).unwrap();
+        let res2 = book2.resources(&path);
+        let id2 = store
+            .register(path.clone(), book2, res2, &tokens, &texts)
+            .unwrap();
+        assert_ne!(id1, id2);
+
+        // 遅れて届いた 1 回目の close は 2 回目の本もトークンも消さない
+        assert!(!store.close(&path, Some(id1), &tokens, &texts).unwrap());
+        let active = store
+            .get(&path)
+            .unwrap()
+            .expect("reopened book must remain");
+        let chapter = active.lock().unwrap().load_chapter(0).unwrap();
+        // 2 回目のトークン URL が引き続き有効であることを確かめる
+        let prefix = if cfg!(any(windows, target_os = "android")) {
+            "http://book-resource.localhost/"
+        } else {
+            "book-resource://localhost/"
+        };
+        let rest = chapter
+            .content
+            .split_once(prefix)
+            .expect("resource URL present")
+            .1;
+        let url_path = rest.split('"').next().unwrap();
+        let req = tauri::http::Request::builder()
+            .uri(format!("http://book-resource.localhost/{url_path}"))
+            .body(Vec::new())
+            .unwrap();
+        let resp = crate::resources::respond(&tokens, &req);
+        assert_eq!(resp.status(), tauri::http::StatusCode::OK);
+
+        // 2 回目の open_id による close は正しく本とトークンを閉じる
+        assert!(store.close(&path, Some(id2), &tokens, &texts).unwrap());
+        assert!(store.get(&path).unwrap().is_none());
+        let resp_after = crate::resources::respond(&tokens, &req);
+        assert_eq!(resp_after.status(), tauri::http::StatusCode::NOT_FOUND);
     }
 }

@@ -91,9 +91,9 @@ export function openBook(path: string): Promise<EpubBookInfo> {
   return invoke<EpubBookInfo>("open_book", { path });
 }
 
-/** 本を閉じて、Rust 側が持っているものを放す */
-export function closeBook(path: string): Promise<void> {
-  return invoke<void>("close_book", { path });
+/** 本を閉じて、Rust 側が持っているものを放す。`openId` を渡すとその世代の本だけを閉じる */
+export function closeBook(path: string, openId?: number): Promise<void> {
+  return invoke<void>("close_book", { path, openId });
 }
 
 export function getChapter(path: string, index: number): Promise<ChapterContent> {

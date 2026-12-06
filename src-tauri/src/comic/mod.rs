@@ -163,6 +163,7 @@ impl ComicBook {
             spine,
             validation_messages: Vec::new(),
             fingerprint: String::new(),
+            open_id: 0,
         };
         Ok((info, book))
     }

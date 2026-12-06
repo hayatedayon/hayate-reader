@@ -93,12 +93,14 @@ export function useBookSession(ctxRef: React.RefObject<BookSessionContext>) {
       const seq = ++loadSeqRef.current;
       loadingPathRef.current = path;
       const superseded = () => seq !== loadSeqRef.current;
+      let openedId: number | undefined;
       /**
-       * やめた開き方が Rust 側で開いた本を閉じる。後から開いている・もう開いた同じ本は閉じない
+       * やめた開き方が Rust 側で開いた本を閉じる。`open_id` があればその世代だけを閉じるため、
+       * 後から同じパスを開き直していても新しい本は閉じない
        */
       const abandon = () => {
-        if (loadingPathRef.current === path || ctx.book.bookPath === path) return;
-        closeBook(path).catch(() => {
+        if (openedId === undefined && (loadingPathRef.current === path || ctx.book.bookPath === path)) return;
+        closeBook(path, openedId).catch(() => {
           // 閉じるときのエラーは無視する
         });
       };
@@ -111,9 +113,10 @@ export function useBookSession(ctxRef: React.RefObject<BookSessionContext>) {
         ctx.readingLog.closeBook();
         ctx.annotations.close();
         const previousPath = ctx.book.bookPath;
+        const previousOpenId = ctx.book.bookInfo?.open_id;
         if (previousPath && previousPath !== path) {
           try {
-            await closeBook(previousPath);
+            await closeBook(previousPath, previousOpenId);
           } catch {
             // 閉じるときのエラーは無視する
           }
@@ -131,6 +134,7 @@ export function useBookSession(ctxRef: React.RefObject<BookSessionContext>) {
 
         // 書誌と目次だけ。章はたどり着いたときに取る
         const bookInfo = await openBook(path);
+        openedId = bookInfo.open_id;
         if (superseded()) return abandon();
 
         const { layout, spread, viewport_width: viewportWidth, viewport_height: viewportHeight } = bookInfo.metadata;
@@ -249,9 +253,10 @@ export function useBookSession(ctxRef: React.RefObject<BookSessionContext>) {
       ctx.resetPageCounts("");
 
       const path = ctx.book.bookPath;
+      const openId = ctx.book.bookInfo?.open_id;
       if (path) {
         try {
-          await closeBook(path);
+          await closeBook(path, openId);
         } catch {
           // 無視する
         }

@@ -201,34 +201,17 @@ fn open_book(
     if !Path::new(&path).is_file() {
         return Err(UserError::new("fileNotFound"));
     }
-    // 前にここで開いてからファイルが変わっているかもしれない
-    texts.forget(&path);
-    let (mut book_info, mut book) = OpenBook::open(&path)?;
+    let (mut book_info, book) = OpenBook::open(&path)?;
     // ファイルが移動したときに、本の記録を見つけ直すためのもの (fingerprint.rs)
     book_info.fingerprint = fingerprint::of_file(Path::new(&path)).unwrap_or_default();
     // 画像とフォントは、ページが book-resource プロトコルから取る。プロトコルは自分で
     // 開いたハンドルで読む。青空文庫の ZIP も同じ本ごとのトークンを使い、本文で
     // 確認できた挿絵だけを返す (単独の `.txt` にトークンは出さない)。
-    match book.resources(&path) {
-        Some(served) => {
-            let token = tokens
-                .issue(&path, served)
-                .ok_or_else(|| UserError::internal("resource tokens poisoned"))?;
-            book.serve_resources_from(resources::base_url(&token));
-        }
-        None => tokens.revoke(&path),
-    }
-
-    // 後で章を読み込むために、開いた本を状態に置いておく。同じパスを開き直したときは
-    // 前の本をロックの外で手放してメモリを返す
-    let previous = state
-        .lock()
-        .map_err(UserError::internal)?
-        .insert(path, Arc::new(Mutex::new(book)));
-    if previous.is_some() {
-        drop(previous);
-        memory::release_when_idle();
-    }
+    let resources = book.resources(&path);
+    // 開いた本・リソース用トークン・検索テキストキャッシュの更新を 1 つのロック内で確定し、
+    // 発行した open_id を返す。同じパスを開き直した直後に古い close_book が届いても
+    // 新しい本を閉じないようにするため
+    book_info.open_id = state.register(path, book, resources, &tokens, &texts)?;
 
     Ok(book_info)
 }
@@ -236,12 +219,7 @@ fn open_book(
 /// `path` の開いている本。置き場から取り出し、章を読み込む間は置き場ではなくその本の
 /// ロックを持つ。
 fn open_book_at(state: &BookStore, path: &str) -> CommandResult<Arc<Mutex<OpenBook>>> {
-    state
-        .lock()
-        .map_err(UserError::internal)?
-        .get(path)
-        .cloned()
-        .ok_or(UserError::new("bookNotOpen"))
+    state.get(path)?.ok_or(UserError::new("bookNotOpen"))
 }
 
 fn load_chapter(book: &Mutex<OpenBook>, index: usize) -> CommandResult<ChapterContent> {
@@ -703,20 +681,16 @@ fn get_licenses() -> licenses::Licenses {
 }
 
 /// 本を閉じて、持っているものを放す。読み込み中の章があれば、終わるまで本は残る。
+/// `open_id` が指定されている場合は、その世代の本だけを外す。
 #[tauri::command(async)]
 fn close_book(
     path: String,
+    open_id: Option<u64>,
     state: State<BookStore>,
     tokens: State<resources::ResourceTokens>,
     texts: State<search::ChapterTexts>,
 ) -> CommandResult<()> {
-    tokens.revoke(&path);
-    texts.forget(&path);
-    let removed = state.lock().map_err(UserError::internal)?.remove(&path);
-    drop(removed);
-    // 本 1 冊分のアーカイブ・スタイルシート・本文の文字を手放した。まだ誰かが持っている
-    // (読み込み中の章など) かもしれないので、少し待ってから返す
-    memory::release_when_idle();
+    state.close(&path, open_id, &tokens, &texts)?;
     Ok(())
 }
 

@@ -7,14 +7,14 @@ import type { ChapterContent, EpubBookInfo } from "../types/epub";
 
 const api = {
   openBook: vi.fn<(path: string) => Promise<EpubBookInfo>>(),
-  closeBook: vi.fn<(path: string) => Promise<void>>(),
+  closeBook: vi.fn<(path: string, openId?: number) => Promise<void>>(),
   getChapter: vi.fn<(path: string, index: number) => Promise<ChapterContent>>(),
   openBookRecords: vi.fn(),
 };
 
 vi.mock("../api", () => ({
   openBook: (path: string) => api.openBook(path),
-  closeBook: (path: string) => api.closeBook(path),
+  closeBook: (path: string, openId?: number) => api.closeBook(path, openId),
   getChapter: (path: string, index: number) => api.getChapter(path, index),
   openBookRecords: (opened: unknown) => api.openBookRecords(opened),
 }));
@@ -30,7 +30,7 @@ vi.mock("../bookSettings", () => ({
 
 const { useBookSession } = await import("./useBookSession");
 
-function makeBookInfo(title: string): EpubBookInfo {
+function makeBookInfo(title: string, openId = 1): EpubBookInfo {
   return {
     metadata: {
       title,
@@ -55,6 +55,7 @@ function makeBookInfo(title: string): EpubBookInfo {
     total_chapters: 1,
     validation_messages: [],
     fingerprint: `fp-${title}`,
+    open_id: openId,
   };
 }
 
@@ -197,6 +198,40 @@ describe("useBookSession", () => {
       closed = await result.current.cleanup(seq);
     });
     expect(closed).toBe(true);
+    expect(api.closeBook).toHaveBeenCalledWith("/old.epub", 1);
     expect(ctxRef.current.book).toEqual(initialBookState);
+  });
+
+  it("passes the previous open_id when closing so reopening the same path cannot close the new instance", async () => {
+    let finishCloseOld!: () => void;
+    api.closeBook.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishCloseOld = resolve;
+        })
+    );
+    api.openBook.mockResolvedValueOnce(makeBookInfo("/same.epub", 2));
+    const { ctxRef } = makeContext("/same.epub");
+    const { result } = renderHook(() => useBookSession(ctxRef));
+
+    const seqBeforeClose = result.current.getSessionSeq();
+    let cleanupDone!: Promise<boolean>;
+    await act(async () => {
+      cleanupDone = result.current.cleanup(seqBeforeClose);
+    });
+    expect(api.closeBook).toHaveBeenCalledWith("/same.epub", 1);
+
+    await act(async () => {
+      await result.current.loadBook("/same.epub");
+    });
+    expect(ctxRef.current.book.bookInfo?.open_id).toBe(2);
+
+    let closed!: boolean;
+    await act(async () => {
+      finishCloseOld();
+      closed = await cleanupDone;
+    });
+    expect(closed).toBe(false);
+    expect(ctxRef.current.book.bookInfo?.open_id).toBe(2);
   });
 });
