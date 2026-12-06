@@ -82,12 +82,12 @@ describe("the local day", () => {
 });
 
 describe("finishing a book", () => {
-  /** (progress, finished) の列を順に見て、数えた位置の番号を返す */
-  function run(start: FinishTracker, steps: [number, boolean][]) {
+  /** (progress, finished, day?) の列を順に見て、数えた位置の番号を返す */
+  function run(start: FinishTracker, steps: [number, boolean, string?][]) {
     let tracker = start;
     const counted: number[] = [];
-    steps.forEach(([progress, finished], index) => {
-      const result = observePosition(tracker, progress, finished);
+    steps.forEach(([progress, finished, day], index) => {
+      const result = observePosition(tracker, progress, finished, day);
       tracker = result.tracker;
       if (result.counted) counted.push(index);
     });
@@ -95,9 +95,9 @@ describe("finishing a book", () => {
   }
 
   it("counts the first time the last page is reached", () => {
-    const { counted, tracker } = run(startTracking(null), [[0, false], [0.5, false], [0.99, false], [1, true]]);
+    const { counted, tracker } = run(startTracking(null), [[0, false], [0.5, false], [0.99, false], [1, true, "2026-03-10"]]);
     expect(counted).toEqual([3]);
-    expect(tracker).toEqual({ finishes: 1, restarted: false, atEnd: true });
+    expect(tracker).toEqual({ finishes: 1, lastFinishDay: "2026-03-10", restarted: false, atEnd: true });
   });
 
   it("counts a read-through once however often the last pages are flipped back and forth", () => {
@@ -153,5 +153,21 @@ describe("finishing a book", () => {
     // 開いたとき最後のページにいて (記録に読み終えた回がある)、そのままなら増えない
     const { counted } = run(startTracking({ finishes: 1, restarted: false }), [[1, true], [1, true]]);
     expect(counted).toEqual([]);
+  });
+
+  it("counts at most once per day even when returning to the first half and reaching the end again", () => {
+    const { counted, tracker } = run(startTracking(null), [
+      [1, true, "2026-03-10"],
+      [0.1, false, "2026-03-10"],
+      [1, true, "2026-03-10"],
+      // 翌日に前半へ戻らず末尾を行き来しても増えない
+      [0.95, false, "2026-03-11"],
+      [1, true, "2026-03-11"],
+      // 翌日に前半から読み直して末尾へ着けば新しい 1 回として数える
+      [0.2, false, "2026-03-11"],
+      [1, true, "2026-03-11"],
+    ]);
+    expect(counted).toEqual([0, 6]);
+    expect(tracker).toEqual({ finishes: 2, lastFinishDay: "2026-03-11", restarted: false, atEnd: true });
   });
 });

@@ -450,7 +450,7 @@ export function useEpub(
     setChapterError: (error) => setChapterError(error),
   });
 
-  const { showLocation, setPage, invalidate: invalidateLocation } = useChapterDisplay(displayCtxRef);
+  const { showLocation, setPage, invalidate: invalidateLocation, loadingTarget } = useChapterDisplay(displayCtxRef);
 
   // ---- 移動の後に戻る ----
 
@@ -515,6 +515,9 @@ export function useEpub(
     showLocation: (index, page, force, locate) => showLocationRef.current(index, page, force, locate),
     isSpreadActive: () => isSpreadActive(),
     pendingStart: () => pendingStart(),
+    loadingTarget: () => loadingTarget(),
+    getReflowLayout: () => getReflowLayout(),
+    isScrollActive: () => scroll.active(),
     viewAt: (start) => viewAt(start),
     prerenderNeighbours: (view) => prerenderNeighbours(view),
   });
@@ -629,7 +632,7 @@ export function useEpub(
     loadChapter: (path, index) => loadChapter(path, index),
   });
 
-  const { imageAt, noteAt, linkAt, pageIframes, readFootnote } = usePageContent(pageContentCtxRef);
+  const { imageAt, noteAt, linkAt, hoverAt, pageIframes, readFootnote } = usePageContent(pageContentCtxRef);
 
   // 画面のページにある印 (あれば)
   const currentBookmark = findBookmark(
@@ -713,6 +716,7 @@ export function useEpub(
     pageIframes,
     noteAt,
     linkAt,
+    hoverAt,
     readFootnote,
     chapterError: chapterError?.error ?? null,
     retryChapter,

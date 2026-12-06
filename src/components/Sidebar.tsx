@@ -2,7 +2,7 @@
 // 本文の検索。どれも「本のどこにいたいか」という同じ問いに答えるので、1 つのパネルを
 // 共有する。目次の無い本にもしおりはある。
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { SpineItem, TocItem as TocItemType } from "../types/epub";
 import {
   bookmarkDetails,
@@ -108,7 +108,10 @@ function BookmarkList({
   onEditNote: (bookmark: Bookmark) => void;
 }) {
   const { m } = useI18n();
-  const dates = new Intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle: "short" });
+  const dates = useMemo(
+    () => new Intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle: "short" }),
+    [language]
+  );
 
   if (bookmarks.length === 0) return <p className="toc-empty">{m.sidebar.bookmarksEmpty}</p>;
 
@@ -191,7 +194,10 @@ function HighlightList({
   onEditNote: (highlight: Highlight) => void;
 }) {
   const { m } = useI18n();
-  const dates = new Intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle: "short" });
+  const dates = useMemo(
+    () => new Intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle: "short" }),
+    [language]
+  );
 
   if (highlights.length === 0) return <p className="toc-empty">{m.sidebar.highlightsEmpty}</p>;
 
@@ -385,7 +391,7 @@ function SearchPanel({
   );
 }
 
-export function Sidebar({
+export const Sidebar = memo(function Sidebar({
   isOpen,
   onClose,
   tab: chosenTab,
@@ -588,4 +594,4 @@ export function Sidebar({
       </aside>
     </>
   );
-}
+});

@@ -22,7 +22,7 @@ use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 use quick_xml::events::Event;
 use zip::ZipArchive;
 
-use crate::epub::archive::read_entry_capped;
+use crate::epub::archive::read_zip_entry_capped;
 use crate::epub::types::{
     ChapterContent, Creator, EpubBookInfo, EpubMetadata, RenditionLayout, RenditionSpread,
     SpineItem,
@@ -30,11 +30,13 @@ use crate::epub::types::{
 use image_size::image_size;
 
 /// 1 つのアーカイブから読むページの最大の数
-const MAX_PAGES: usize = 10_000;
+pub(crate) const MAX_PAGES: usize = 10_000;
 /// ComicInfo.xml はフィールドをいくつか持つだけ。これより大きいものは
 /// ComicInfo.xml ではない
 const MAX_COMIC_INFO_BYTES: u64 = 1024 * 1024;
-/// 大きさを知るために画像を読む量。JPEG の EXIF の塊 (縮小画像を含む) は大きさより前にあり、
+/// 最初に試す大きさの読み込み量。PNG・GIF・WebP や通常の JPEG はここに収まる
+const INITIAL_PROBE_BYTES: usize = 4 * 1024;
+/// 大きさを知るために画像を読む最大量。JPEG の EXIF の塊 (縮小画像を含む) は大きさより前にあり、
 /// この長さになることがある
 const SIZE_PROBE_BYTES: u64 = 256 * 1024;
 /// 画像自身の大きさを読めなかったときのページの大きさ。文庫のページ
@@ -54,6 +56,8 @@ pub struct ComicBook {
     archive: ZipArchive<BufReader<File>>,
     /// 各ページの画像の項目の名前。読む順
     pages: Vec<String>,
+    /// 一度調べた各ページの画素の大きさ。同じページを読み直すたびに先頭を展開し直さない
+    page_sizes: Vec<Option<(u32, u32)>>,
     /// アプリが画像を返す場所。無ければ (テスト) data URI で埋め込む
     resource_base: Option<String>,
 }
@@ -89,9 +93,11 @@ impl ComicBook {
         if pages.is_empty() {
             return Err("The archive holds no pictures".to_string());
         }
+        let page_sizes = vec![None; pages.len()];
         let mut book = Self {
             archive,
             pages,
+            page_sizes,
             resource_base: None,
         };
         let info = book.comic_info();
@@ -211,22 +217,22 @@ impl ComicBook {
             .archive
             .by_name(name)
             .map_err(|e| format!("{name}: {e}"))?;
-        Ok((read_entry_capped(&mut entry, name)?, mime))
+        Ok((read_zip_entry_capped(&mut entry, name)?, mime))
     }
 
-    /// ページの画像の大きさ。先頭のバイトから読む。
+    /// ページの画像の大きさ。先頭のバイトから段階的に読み、一度分かった値は覚えておく。
     fn page_size(&mut self, index: usize) -> (u32, u32) {
+        if let Some(Some(size)) = self.page_sizes.get(index) {
+            return *size;
+        }
         let Some(name) = self.pages.get(index) else {
             return FALLBACK_SIZE;
         };
-        let Ok(entry) = self.archive.by_name(name) else {
-            return FALLBACK_SIZE;
-        };
-        let mut head = Vec::new();
-        if entry.take(SIZE_PROBE_BYTES).read_to_end(&mut head).is_err() {
-            return FALLBACK_SIZE;
+        let size = probe_page_size(&mut self.archive, name).unwrap_or(FALLBACK_SIZE);
+        if let Some(slot) = self.page_sizes.get_mut(index) {
+            *slot = Some(size);
         }
-        image_size(&head).unwrap_or(FALLBACK_SIZE)
+        size
     }
 
     fn comic_info(&mut self) -> ComicInfo {
@@ -255,27 +261,54 @@ impl ComicBook {
     }
 }
 
+/// ページの画像の先頭から画素の大きさを読む。まず小さく読み、EXIF の大きな JPEG だけ
+/// `SIZE_PROBE_BYTES` まで段階的に読み進める。
+fn probe_page_size(archive: &mut ZipArchive<BufReader<File>>, name: &str) -> Option<(u32, u32)> {
+    let entry = archive.by_name(name).ok()?;
+    let mut limited = entry.take(SIZE_PROBE_BYTES);
+    let mut head = Vec::with_capacity(INITIAL_PROBE_BYTES);
+    let mut chunk = [0u8; INITIAL_PROBE_BYTES];
+    let mut target = INITIAL_PROBE_BYTES;
+    loop {
+        while head.len() < target {
+            let need = (target - head.len()).min(chunk.len());
+            let read = limited.read(&mut chunk[..need]).ok()?;
+            if read == 0 {
+                return image_size(&head);
+            }
+            head.extend_from_slice(&chunk[..read]);
+        }
+        if let Some(size) = image_size(&head) {
+            return Some(size);
+        }
+        // JPEG 以外の形式は先頭数十バイトに大きさがあるので、続きを読んでも見つからない
+        if !head.starts_with(&[0xFF, 0xD8]) || head.len() as u64 >= SIZE_PROBE_BYTES {
+            return None;
+        }
+        target = (target * 2).min(SIZE_PROBE_BYTES as usize);
+    }
+}
+
 /// コミックとして開く ZIP のファイルを開く
 pub(crate) fn open_archive(path: &str) -> Result<ZipArchive<BufReader<File>>, String> {
     let file = File::open(path).map_err(|e| format!("Failed to open file: {e}"))?;
     ZipArchive::new(BufReader::new(file)).map_err(|e| format!("Failed to read ZIP archive: {e}"))
 }
 
+/// コミックのページとして数える項目か。フォルダ・隠しファイル・macOS のリソースフォークは除く。
+pub(crate) fn is_page_entry(name: &str) -> bool {
+    !name.ends_with('/')
+        && image_mime(name).is_some()
+        && !name
+            .split('/')
+            .any(|part| part.starts_with('.') || part == "__MACOSX")
+}
+
 /// アーカイブの画像を読む順に。名前の順で、名前の中の数は数として比べ、`page2` が
 /// `page10` より前に来るようにする。
 pub(crate) fn page_names<S: AsRef<str>>(names: impl Iterator<Item = S>) -> Vec<String> {
     let mut pages: Vec<String> = names
-        .filter(|name| {
-            let name = name.as_ref();
-            !name.ends_with('/') && image_mime(name).is_some()
-        })
-        // macOS のリソースフォークと隠しファイルはページではない
-        .filter(|name| {
-            !name
-                .as_ref()
-                .split('/')
-                .any(|part| part.starts_with('.') || part == "__MACOSX")
-        })
+        .filter(|name| is_page_entry(name.as_ref()))
         .map(|name| name.as_ref().to_string())
         .collect();
     pages.sort_by_cached_key(|name| natural_key(name));
@@ -310,16 +343,17 @@ fn natural_key(name: &str) -> Vec<(u8, u64, String)> {
 
 /// ページになれる画像の形式。拡張子で見る
 pub(crate) fn image_mime(name: &str) -> Option<&'static str> {
-    let extension = Path::new(name)
-        .extension()?
-        .to_string_lossy()
-        .to_ascii_lowercase();
-    match extension.as_str() {
-        "jpg" | "jpeg" => Some("image/jpeg"),
-        "png" => Some("image/png"),
-        "gif" => Some("image/gif"),
-        "webp" => Some("image/webp"),
-        _ => None,
+    let extension = Path::new(name).extension()?.to_str()?;
+    if extension.eq_ignore_ascii_case("jpg") || extension.eq_ignore_ascii_case("jpeg") {
+        Some("image/jpeg")
+    } else if extension.eq_ignore_ascii_case("png") {
+        Some("image/png")
+    } else if extension.eq_ignore_ascii_case("gif") {
+        Some("image/gif")
+    } else if extension.eq_ignore_ascii_case("webp") {
+        Some("image/webp")
+    } else {
+        None
     }
 }
 
@@ -567,5 +601,64 @@ mod tests {
             "<ComicInfo><Pages><Page><Title>no</Title></Page></Pages><Title>Tom &amp; Jerry &#x31;</Title></ComicInfo>",
         );
         assert_eq!(info.title, "Tom & Jerry 1");
+    }
+
+    #[test]
+    fn page_sizes_are_probed_incrementally_and_cached() {
+        let mut gif = b"GIF89a".to_vec();
+        gif.extend_from_slice(&320u16.to_le_bytes());
+        gif.extend_from_slice(&240u16.to_le_bytes());
+        gif.extend_from_slice(&vec![0u8; 8192]);
+
+        let mut webp = b"RIFF\0\0\0\0WEBP".to_vec();
+        webp.extend_from_slice(b"VP8X");
+        webp.extend_from_slice(&[0; 8]);
+        webp.extend_from_slice(&[0xFF, 0x03, 0x00, 0xFF, 0x05, 0x00]); // 1024x1536
+        webp.extend_from_slice(&vec![0u8; 8192]);
+
+        // 最初の 4 KiB を超える大きな EXIF の後ろに SOF0 がある JPEG
+        let mut large_exif_jpeg = vec![0xFF, 0xD8];
+        let exif_payload = 12 * 1024usize;
+        let seg_len = (exif_payload + 2) as u16;
+        large_exif_jpeg.extend_from_slice(&[0xFF, 0xE1]);
+        large_exif_jpeg.extend_from_slice(&seg_len.to_be_bytes());
+        large_exif_jpeg.extend_from_slice(&vec![0u8; exif_payload]);
+        large_exif_jpeg.extend_from_slice(&[0xFF, 0xC0, 0x00, 0x11, 0x08]);
+        large_exif_jpeg.extend_from_slice(&1800u16.to_be_bytes()); // height
+        large_exif_jpeg.extend_from_slice(&1200u16.to_be_bytes()); // width
+
+        let mut png_large = png(600, 900);
+        png_large.extend_from_slice(&vec![0u8; 8192]);
+
+        let file = comic(
+            &[
+                ("01.png", png_large),
+                ("02.gif", gif),
+                ("03.webp", webp),
+                ("04.jpg", large_exif_jpeg),
+            ],
+            None,
+        );
+        let (_, mut book) = ComicBook::open(file.path().to_str().unwrap()).unwrap();
+        // open 時に 0 ページ目だけがキャッシュされる
+        assert_eq!(book.page_sizes[0], Some((600, 900)));
+        assert_eq!(book.page_sizes[1], None);
+        assert_eq!(book.page_sizes[2], None);
+        assert_eq!(book.page_sizes[3], None);
+
+        assert_eq!(book.page_size(1), (320, 240));
+        assert_eq!(book.page_size(2), (1024, 1536));
+        assert_eq!(book.page_size(3), (1200, 1800));
+        assert_eq!(
+            book.page_sizes,
+            vec![
+                Some((600, 900)),
+                Some((320, 240)),
+                Some((1024, 1536)),
+                Some((1200, 1800)),
+            ]
+        );
+        // 2 回目もキャッシュから同じ大きさを返す
+        assert_eq!(book.page_size(3), (1200, 1800));
     }
 }

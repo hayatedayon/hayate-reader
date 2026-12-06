@@ -38,14 +38,18 @@ const MAX_CHAPTER_BYTES: usize = 48 * 1024;
 /// 目次が持てる項目の数。すべての行が見出しの作品でも、サイドバーを埋め尽くさないように
 const MAX_TOC_ENTRIES: usize = 2000;
 
+/// 挿絵の URL のトークンが決まる前に仮で埋めておく接頭辞。
+/// 本文の文字は `<` がエスケープされるので、この属性付きタグの形で衝突することはない。
+const IMAGE_BASE_PLACEHOLDER: &str = "\x00hayate-aozora-base\x00/";
+const IMAGE_SRC_PLACEHOLDER_PREFIX: &str =
+    "<img class=\"aozora-illustration\" src=\"\x00hayate-aozora-base\x00/";
+
 /// 開いた青空文庫のテキスト。作品全体を変換し終えたもの。
 pub struct AozoraBook {
     /// 各章の本文。周りの文書は含まない
     chapters: Vec<String>,
     /// 注記の名前 → ZIP の中で確かめた名前。配信してよい画像の一覧にもなる。
     image_names: HashMap<String, String>,
-    /// トークンが決まるまでだけ持つ。URL を埋めた後は手放す。
-    illustrated_lines: Option<Vec<String>>,
 }
 
 /// 組んでいる途中の章 1 つ。
@@ -117,16 +121,18 @@ impl AozoraBook {
     /// 扱うのは zip のファイルそのもので、題名が無いときの名前も zip の名前から付ける。
     pub fn open_zip_text(path: &str, text: crate::zip_book::ZipText) -> (EpubBookInfo, Self) {
         let document = text::document_of(&text.bytes);
-        let lines = document.lines.clone();
         let mut images = images::ZipImages::new(text.archive, &text.name);
+        // 開くときに 1 度だけ変換し、確認できた挿絵には仮の URL 接頭辞を入れておく。
+        // トークンが決まったら `serve_resources_from` で挿絵のある章だけ差し替える。
         let (info, mut book) = Self::from_document(path, document, &mut |name| {
-            images.check(name);
-            None
+            images.check(name).map(|entry| {
+                format!(
+                    "{IMAGE_BASE_PLACEHOLDER}{}",
+                    utf8_percent_encode(&entry, NON_ALPHANUMERIC)
+                )
+            })
         });
         book.image_names = images.into_names();
-        if !book.image_names.is_empty() {
-            book.illustrated_lines = Some(lines);
-        }
         (info, book)
     }
 
@@ -188,7 +194,6 @@ impl AozoraBook {
             Self {
                 chapters: chapters.into_iter().map(|chapter| chapter.html).collect(),
                 image_names: HashMap::new(),
-                illustrated_lines: None,
             },
         )
     }
@@ -208,18 +213,18 @@ impl AozoraBook {
 
 impl AozoraBook {
     pub fn serve_resources_from(&mut self, base: String) {
-        let Some(lines) = self.illustrated_lines.take() else {
+        if self.image_names.is_empty() {
             return;
-        };
-        let pieces = markup::convert_with_images(&lines, &mut |name| {
-            self.image_names
-                .get(name)
-                .map(|name| format!("{base}{}", utf8_percent_encode(name, NON_ALPHANUMERIC)))
-        });
-        self.chapters = split(pieces)
-            .into_iter()
-            .map(|chapter| chapter.html)
-            .collect();
+        }
+        let target = format!(
+            "<img class=\"aozora-illustration\" src=\"{}",
+            markup::attribute(&base)
+        );
+        for chapter in &mut self.chapters {
+            if chapter.contains(IMAGE_SRC_PLACEHOLDER_PREFIX) {
+                *chapter = chapter.replace(IMAGE_SRC_PLACEHOLDER_PREFIX, &target);
+            }
+        }
     }
 
     pub fn resources(&self, path: &str) -> Option<crate::resources::ArchiveResources> {

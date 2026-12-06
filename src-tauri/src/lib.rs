@@ -219,11 +219,16 @@ fn open_book(
         None => tokens.revoke(&path),
     }
 
-    // 後で章を読み込むために、開いた本を状態に置いておく
-    state
+    // 後で章を読み込むために、開いた本を状態に置いておく。同じパスを開き直したときは
+    // 前の本をロックの外で手放してメモリを返す
+    let previous = state
         .lock()
         .map_err(UserError::internal)?
         .insert(path, Arc::new(Mutex::new(book)));
+    if previous.is_some() {
+        drop(previous);
+        memory::release_when_idle();
+    }
 
     Ok(book_info)
 }
@@ -685,7 +690,10 @@ fn set_book_reverse_page_direction(
 /// フォントファイルをたどる。
 #[tauri::command(async)]
 fn list_system_fonts() -> Vec<String> {
-    fonts::families().to_vec()
+    let list = fonts::families().to_vec();
+    // 初回は端末の全フォントを走査して一時メモリを大きく使うので、空きを OS に返す
+    memory::release_when_idle();
+    list
 }
 
 /// 設定パネルの「ライセンス」に出す条文 (`licenses.rs`)
@@ -704,7 +712,8 @@ fn close_book(
 ) -> CommandResult<()> {
     tokens.revoke(&path);
     texts.forget(&path);
-    state.lock().map_err(UserError::internal)?.remove(&path);
+    let removed = state.lock().map_err(UserError::internal)?.remove(&path);
+    drop(removed);
     // 本 1 冊分のアーカイブ・スタイルシート・本文の文字を手放した。まだ誰かが持っている
     // (読み込み中の章など) かもしれないので、少し待ってから返す
     memory::release_when_idle();
@@ -789,11 +798,25 @@ fn block_pinch_zoom(window: &tauri::WebviewWindow) {
 /// (`scripts/agent/memory.js`)
 #[cfg(target_os = "linux")]
 fn use_document_browser_cache(window: &tauri::WebviewWindow) {
-    use webkit2gtk::{WebContextExt, WebViewExt};
+    use webkit2gtk::{SettingsExt, WebContextExt, WebViewExt};
 
     let result = window.with_webview(|webview| {
-        if let Some(context) = webview.inner().context() {
+        let view = webview.inner();
+        if let Some(context) = view.context() {
             context.set_cache_model(webkit2gtk::CacheModel::DocumentBrowser);
+        }
+        // 単一画面の読書アプリでは使わないブラウザ機能と戻る/進むのページキャッシュを止め、
+        // Web プロセスが不要なメモリを抱え込まないようにする
+        if let Some(settings) = view.settings() {
+            settings.set_enable_page_cache(false);
+            settings.set_enable_back_forward_navigation_gestures(false);
+            settings.set_enable_webgl(false);
+            settings.set_enable_webaudio(false);
+            settings.set_enable_media_stream(false);
+            settings.set_enable_mediasource(false);
+            settings.set_enable_dns_prefetching(false);
+            settings.set_enable_offline_web_application_cache(false);
+            settings.set_enable_html5_database(false);
         }
     });
     if let Err(err) = result {

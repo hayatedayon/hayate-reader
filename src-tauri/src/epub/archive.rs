@@ -16,7 +16,9 @@ use super::EpubParser;
 /// ZIP の項目 1 つを展開した大きさの上限。本物の EPUB のリソースはこれよりずっと小さい。
 /// この上限で、作り込んだアーカイブ (宣言された大きさは信じられない) が際限なくメモリに
 /// 広がるのを止める。
-const MAX_ENTRY_BYTES: u64 = 64 * 1024 * 1024;
+pub(crate) const MAX_ENTRY_BYTES: u64 = 64 * 1024 * 1024;
+/// 展開前に事前確保する容量の上限。宣言された大きさは細工され得るのでここまでで頭打ちにする。
+const MAX_PREALLOC_BYTES: u64 = 4 * 1024 * 1024;
 /// mimetype の項目は 20 バイトの文字列 "application/epub+zip" を持つ。
 const MIMETYPE_READ_LIMIT: u64 = 1024;
 
@@ -27,13 +29,17 @@ const MAX_CENTRAL_DIRECTORY_BYTES: u64 = 16 * 1024 * 1024;
 const STORED: u16 = 0;
 const DEFLATED: u16 = 8;
 
-/// `start` の中央ディレクトリが記録する、すべての項目の名前と圧縮方式を 1 回で読む。
+/// `start` の中央ディレクトリから、EPUB が許さない圧縮方式の項目だけを 1 回で読む。
 /// アーカイブに項目を尋ねるとその項目のローカルヘッダを読みに行き、画像が 1,000
 /// 枚ある本ではファイル全体に散らばった 1,000 回の読み出しになる。
 /// ページキャッシュにまだ無い本を開く時間のほとんどがこれだった (200 ms 以上、
-/// ネットワークの上ではずっと長い)。ディレクトリがアーカイブの言うとおりでなければ None で、
-/// そのときは項目を 1 つずつ尋ねる。
-fn compression_methods(path: &Path, start: u64, count: usize) -> Option<Vec<(String, u16)>> {
+/// ネットワークの上ではずっと長い)。許される方式の項目は名前を文字列に写さない。
+/// ディレクトリがアーカイブの言うとおりでなければ None で、そのときは項目を 1 つずつ尋ねる。
+fn invalid_compression_methods(
+    path: &Path,
+    start: u64,
+    count: usize,
+) -> Option<Vec<(String, u16)>> {
     /// 可変長のフィールドの前までの、中央ディレクトリのヘッダ
     const HEADER_BYTES: usize = 46;
     const SIGNATURE: [u8; 4] = [0x50, 0x4b, 0x01, 0x02];
@@ -46,10 +52,10 @@ fn compression_methods(path: &Path, start: u64, count: usize) -> Option<Vec<(Str
         .checked_sub(start)?
         .min(MAX_CENTRAL_DIRECTORY_BYTES);
     file.seek(SeekFrom::Start(start)).ok()?;
-    let mut directory = Vec::new();
+    let mut directory = Vec::with_capacity(size as usize);
     file.take(size).read_to_end(&mut directory).ok()?;
 
-    let mut entries = Vec::with_capacity(count.min(directory.len() / HEADER_BYTES));
+    let mut invalid = Vec::new();
     let mut at: usize = 0;
     for _ in 0..count {
         let header = directory.get(at..at + HEADER_BYTES)?;
@@ -59,27 +65,41 @@ fn compression_methods(path: &Path, start: u64, count: usize) -> Option<Vec<(Str
         let field =
             |offset: usize| usize::from(u16::from_le_bytes([header[offset], header[offset + 1]]));
         let method = u16::from_le_bytes([header[10], header[11]]);
+        let name_len = field(28);
         let name_start = at + HEADER_BYTES;
-        let name = directory.get(name_start..name_start + field(28))?;
-        entries.push((String::from_utf8_lossy(name).into_owned(), method));
-        at = name_start + field(28) + field(30) + field(32);
+        let name = directory.get(name_start..name_start + name_len)?;
+        if method != STORED && method != DEFLATED {
+            invalid.push((String::from_utf8_lossy(name).into_owned(), method));
+        }
+        at = name_start + name_len + field(30) + field(32);
     }
-    Some(entries)
+    Some(invalid)
 }
 
-/// ZIP の項目をメモリに読む。MAX_ENTRY_BYTES を超えるものは断る。
-pub(crate) fn read_entry_capped(file: &mut impl Read, path: &str) -> Result<Vec<u8>, String> {
-    read_entry_limited(file, path, MAX_ENTRY_BYTES)
+/// ZIP の項目を宣言サイズの上限付きヒントで事前確保してメモリに読む。MAX_ENTRY_BYTES を超えるものは断る。
+pub(crate) fn read_zip_entry_capped<R: Read>(
+    entry: &mut zip::read::ZipFile<'_, R>,
+    path: &str,
+) -> Result<Vec<u8>, String> {
+    let hint = entry.size();
+    read_entry_limited_with_hint(entry, path, MAX_ENTRY_BYTES, hint)
+}
+
+#[cfg(test)]
+fn read_entry_capped(file: &mut impl Read, path: &str) -> Result<Vec<u8>, String> {
+    read_entry_limited_with_hint(file, path, MAX_ENTRY_BYTES, 0)
 }
 
 /// ZIP の項目を、`limit` バイトまでメモリに読む。超えるものは、`limit` + 1 バイトより先を
 /// 展開せずに断る。1 項目の上限より小さい、用途ごとの上限のため。
-pub(crate) fn read_entry_limited(
+fn read_entry_limited_with_hint(
     file: &mut impl Read,
     path: &str,
     limit: u64,
+    size_hint: u64,
 ) -> Result<Vec<u8>, String> {
-    let mut content = Vec::new();
+    let cap = size_hint.min(limit).min(MAX_PREALLOC_BYTES) as usize;
+    let mut content = Vec::with_capacity(cap);
     let read = file
         .take(limit + 1)
         .read_to_end(&mut content)
@@ -98,12 +118,13 @@ pub(crate) fn read_entry_limited(
     Ok(content)
 }
 
-fn read_entry_limited_string(
+fn read_entry_limited_string_with_hint(
     file: &mut impl Read,
     path: &str,
     limit: u64,
+    size_hint: u64,
 ) -> Result<String, String> {
-    let bytes = read_entry_limited(file, path, limit)?;
+    let bytes = read_entry_limited_with_hint(file, path, limit, size_hint)?;
     String::from_utf8(bytes).map_err(|e| format!("Failed to read file {}: {}", path, e))
 }
 
@@ -164,7 +185,7 @@ impl EpubParser {
 
         // アーカイブで使われている ZIP の圧縮方式を確かめる。中央ディレクトリから 1 回で
         // 読むか、できなければ項目ごとに
-        let methods = compression_methods(
+        let invalid_methods = invalid_compression_methods(
             path,
             self.archive.central_directory_start(),
             self.archive.len(),
@@ -172,18 +193,11 @@ impl EpubParser {
         .map(|entries| {
             entries
                 .into_iter()
-                .map(|(name, method)| {
-                    let invalid = (method != STORED && method != DEFLATED)
-                        .then(|| CompressionMethod::name_from_u16(method).to_string());
-                    (name, invalid)
-                })
+                .map(|(name, method)| (name, CompressionMethod::name_from_u16(method).to_string()))
                 .collect::<Vec<_>>()
         })
         .unwrap_or_else(|| self.invalid_compression_by_entry());
-        for (file_name, invalid) in methods {
-            let Some(method) = invalid else {
-                continue;
-            };
+        for (file_name, method) in invalid_methods {
             messages.push((
                 ValidationSeverity::Error,
                 "OCF-004",
@@ -209,22 +223,22 @@ impl EpubParser {
         Ok(())
     }
 
-    /// 各項目の名前と、EPUB が許さない圧縮方式ならその名前。アーカイブに項目を
+    /// EPUB が許さない圧縮方式の項目だけを、名前と方式の組で返す。アーカイブに項目を
     /// 1 つずつ尋ねる
-    fn invalid_compression_by_entry(&mut self) -> Vec<(String, Option<String>)> {
+    fn invalid_compression_by_entry(&mut self) -> Vec<(String, String)> {
         (0..self.archive.len())
             .filter_map(|i| {
                 let file = self.archive.by_index(i).ok()?;
-                let invalid = match file.compression() {
-                    CompressionMethod::Stored | CompressionMethod::Deflated => None,
-                    other => Some(format!("{other:?}")),
+                let method = match file.compression() {
+                    CompressionMethod::Stored | CompressionMethod::Deflated => return None,
+                    other => format!("{other:?}"),
                 };
                 // 名前を読めなくても、圧縮方式の検証からは落とさない
                 let name = file
                     .name()
                     .map(Cow::into_owned)
                     .unwrap_or_else(|_| String::from_utf8_lossy(file.name_raw()).into_owned());
-                Some((name, invalid))
+                Some((name, method))
             })
             .collect()
     }
@@ -237,7 +251,8 @@ impl EpubParser {
     pub(super) fn read_file_limited(&mut self, path: &str, limit: u64) -> Result<String, String> {
         // まず書かれたままのパスで
         if let Ok(mut file) = self.archive.by_name(path) {
-            return read_entry_limited_string(&mut file, path, limit);
+            let hint = file.size();
+            return read_entry_limited_string_with_hint(&mut file, path, limit, hint);
         }
 
         // 次に URL デコードしたパスで
@@ -245,7 +260,8 @@ impl EpubParser {
             .decode_utf8_lossy()
             .to_string();
         if let Ok(mut file) = self.archive.by_name(&decoded) {
-            return read_entry_limited_string(&mut file, &decoded, limit);
+            let hint = file.size();
+            return read_entry_limited_string_with_hint(&mut file, &decoded, limit, hint);
         }
 
         Err(format!("Failed to find file: {}", path))
@@ -271,7 +287,8 @@ impl EpubParser {
     ) -> Result<Vec<u8>, String> {
         // まず書かれたままのパスで
         if let Ok(mut file) = self.archive.by_name(path) {
-            return read_entry_limited(&mut file, path, limit);
+            let hint = file.size();
+            return read_entry_limited_with_hint(&mut file, path, limit, hint);
         }
 
         // 次に URL デコードしたパスで
@@ -279,7 +296,8 @@ impl EpubParser {
             .decode_utf8_lossy()
             .to_string();
         if let Ok(mut file) = self.archive.by_name(&decoded) {
-            return read_entry_limited(&mut file, &decoded, limit);
+            let hint = file.size();
+            return read_entry_limited_with_hint(&mut file, &decoded, limit, hint);
         }
 
         Err(format!("Failed to find file: {}", path))
@@ -378,31 +396,30 @@ mod tests {
         let mut parser = book.parser();
         let start = parser.archive.central_directory_start();
         let count = parser.archive.len();
-        let read = super::compression_methods(std::path::Path::new(book.path()), start, count)
-            .expect("the central directory is where the archive says");
-        assert_eq!(
-            read,
-            [
-                ("mimetype".to_string(), super::STORED),
-                ("OEBPS/本文.xhtml".to_string(), super::DEFLATED),
-                ("OEBPS/content.opf".to_string(), 12),
-            ]
-        );
+        let read =
+            super::invalid_compression_methods(std::path::Path::new(book.path()), start, count)
+                .expect("the central directory is where the archive says");
+        assert_eq!(read, [("OEBPS/content.opf".to_string(), 12)]);
         assert_eq!(
             parser.invalid_compression_by_entry(),
-            [
-                ("mimetype".to_string(), None),
-                ("OEBPS/本文.xhtml".to_string(), None),
-                ("OEBPS/content.opf".to_string(), Some("Bzip2".to_string())),
-            ]
+            [("OEBPS/content.opf".to_string(), "Bzip2".to_string())]
         );
 
         // ほかの場所には読むディレクトリが無いので、代わりに項目を 1 つずつ尋ねる
         let path = std::path::Path::new(book.path());
-        assert_eq!(super::compression_methods(path, 0, count), None);
-        assert_eq!(super::compression_methods(path, start + 1, count), None);
-        assert_eq!(super::compression_methods(path, start, count + 1), None);
-        assert_eq!(super::compression_methods(path, u64::MAX, count), None);
+        assert_eq!(super::invalid_compression_methods(path, 0, count), None);
+        assert_eq!(
+            super::invalid_compression_methods(path, start + 1, count),
+            None
+        );
+        assert_eq!(
+            super::invalid_compression_methods(path, start, count + 1),
+            None
+        );
+        assert_eq!(
+            super::invalid_compression_methods(path, u64::MAX, count),
+            None
+        );
     }
 
     #[test]

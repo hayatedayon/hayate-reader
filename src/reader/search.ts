@@ -31,8 +31,24 @@ export type SearchEvent = { kind: "hits"; hits: SearchHit[] } | { kind: "done"; 
 
 /** 比べるために文字をそろえる。1 文字のままなら小文字にする。 */
 export function fold(ch: string): string {
+  const code = ch.charCodeAt(0);
+  // ASCII と CJK の記号・かな・統合漢字は Array.from なしで即座に返す
+  if (code < 0x80) {
+    return code >= 0x41 && code <= 0x5a ? String.fromCharCode(code + 32) : ch;
+  }
+  if (code >= 0x3000 && code <= 0x9fff && ch.length === 1) {
+    return ch;
+  }
   const lower = ch.toLowerCase();
-  return Array.from(lower).length === 1 ? lower : ch;
+  // サロゲートペアは UTF-16 で 2 単位だが 1 文字 (コードポイント 1 つ)
+  const isSingleChar =
+    lower.length === 1 ||
+    (lower.length === 2 &&
+      lower.charCodeAt(0) >= 0xd800 &&
+      lower.charCodeAt(0) <= 0xdbff &&
+      lower.charCodeAt(1) >= 0xdc00 &&
+      lower.charCodeAt(1) <= 0xdfff);
+  return isSingleChar ? lower : ch;
 }
 
 /**
@@ -76,77 +92,148 @@ export interface TextSpan {
 }
 
 /**
+ * 断片を 1 文字ずつ配列に写さずに走査して `occurrence` 番目の一致を探す。
+ * `fallbackToFirst` が true なら、指定の回数まで見つからなかったときに同じ 1 回の走査で
+ * 覚えておいた最初の一致を返す。
+ */
+function scanPieces(
+  pieces: readonly string[],
+  wanted: readonly string[],
+  occurrence: number,
+  fallbackToFirst: boolean
+): TextSpan | null {
+  if (wanted.length === 0) return null;
+
+  const firstWanted = wanted[0];
+  let firstMatch: TextSpan | null = null;
+  let found = 0;
+  let piece = 0;
+  let offset = 0;
+
+  while (piece < pieces.length) {
+    const str = pieces[piece];
+    if (offset >= str.length) {
+      piece += 1;
+      offset = 0;
+      continue;
+    }
+    const cp = str.codePointAt(offset)!;
+    const width = cp > 0xffff ? 2 : 1;
+    const ch = width === 1 ? str[offset] : str.slice(offset, offset + 2);
+
+    // 先頭文字が合わなければ 1 文字だけ進む (章のほとんどの場所はここで抜ける)
+    if (firstWanted === SPACE ? !isSpace(ch) : fold(ch) !== firstWanted) {
+      offset += width;
+      continue;
+    }
+
+    let mp = piece;
+    let mo = offset + width;
+    let endPiece = piece;
+    let endOffset = offset + width;
+    let matched = true;
+
+    // 先頭が空白の場合も連なりをすべて消費する
+    if (firstWanted === SPACE) {
+      while (mp < pieces.length) {
+        const s = pieces[mp];
+        if (mo >= s.length) {
+          mp += 1;
+          mo = 0;
+          continue;
+        }
+        if (!isSpace(s[mo])) break;
+        endPiece = mp;
+        endOffset = mo + 1;
+        mo += 1;
+      }
+    }
+
+    for (let wi = 1; wi < wanted.length; wi++) {
+      const w = wanted[wi];
+      while (mp < pieces.length && mo >= pieces[mp].length) {
+        mp += 1;
+        mo = 0;
+      }
+      if (mp >= pieces.length) {
+        matched = false;
+        break;
+      }
+      if (w === SPACE) {
+        // 続く文字は空白ではない (問い合わせの空白は 1 つにまとめてある) ので、連なりは全部使う
+        let count = 0;
+        while (mp < pieces.length) {
+          const s = pieces[mp];
+          if (mo >= s.length) {
+            mp += 1;
+            mo = 0;
+            continue;
+          }
+          if (!isSpace(s[mo])) break;
+          count += 1;
+          endPiece = mp;
+          endOffset = mo + 1;
+          mo += 1;
+        }
+        if (count === 0) {
+          matched = false;
+          break;
+        }
+      } else {
+        const s = pieces[mp];
+        const mcp = s.codePointAt(mo)!;
+        const mw = mcp > 0xffff ? 2 : 1;
+        const mc = mw === 1 ? s[mo] : s.slice(mo, mo + 2);
+        if (fold(mc) !== w) {
+          matched = false;
+          break;
+        }
+        endPiece = mp;
+        endOffset = mo + mw;
+        mo += mw;
+      }
+    }
+
+    if (!matched) {
+      offset += width;
+      continue;
+    }
+
+    const span: TextSpan = { startPiece: piece, startOffset: offset, endPiece, endOffset };
+    if (found === occurrence) return span;
+    if (found === 0 && fallbackToFirst) firstMatch = span;
+    found += 1;
+    // 重ならない一致だけを数えるので、一致の直後から再開する
+    piece = mp;
+    offset = mo;
+  }
+
+  return fallbackToFirst ? firstMatch : null;
+}
+
+/**
  * 断片で届く文字 (文書の文字のノードを順に) の中の、`query` の `occurrence` 番目
  * (0 から) の一致。そこまで無ければ null。<em> で分かれた言葉のように、一致は
  * 断片をまたぐことがある。
  */
 export function findInPieces(pieces: string[], query: string, occurrence: number): TextSpan | null {
   const wanted = prepareQuery(query);
-  if (wanted.length === 0) return null;
-
-  // そろえたすべての文字と、その出どころ。空白は印のまま (本文の空白の連なりに当てる)
-  const chars: { ch: string; space: boolean; piece: number; offset: number; width: number }[] = [];
-  pieces.forEach((piece, index) => {
-    let offset = 0;
-    for (const ch of piece) {
-      chars.push({ ch: fold(ch), space: isSpace(ch), piece: index, offset, width: ch.length });
-      offset += ch.length;
-    }
-  });
-
-  /** `at` から始まる一致の終わり (その次の文字の位置)。当たらなければ -1 */
-  const matchEnd = (at: number): number => {
-    let k = at;
-    for (const ch of wanted) {
-      if (k >= chars.length) return -1;
-      if (ch === SPACE) {
-        // 続く文字は空白ではない (問い合わせの空白は 1 つにまとめてある) ので、連なりは全部使う
-        if (!chars[k].space) return -1;
-        while (k < chars.length && chars[k].space) k += 1;
-      } else {
-        if (chars[k].ch !== ch) return -1;
-        k += 1;
-      }
-    }
-    return k;
-  };
-
-  let found = 0;
-  let at = 0;
-  while (at < chars.length) {
-    const end = matchEnd(at);
-    if (end < 0) {
-      at += 1;
-      continue;
-    }
-    if (found === occurrence) {
-      const first = chars[at];
-      const last = chars[end - 1];
-      return {
-        startPiece: first.piece,
-        startOffset: first.offset,
-        endPiece: last.piece,
-        endOffset: last.offset + last.width,
-      };
-    }
-    found += 1;
-    at = end;
-  }
-  return null;
+  return scanPieces(pieces, wanted, occurrence, false);
 }
 
 /** 組んだ章の中の、`query` の `occurrence` 番目の一致を Range で。 */
 export function findInDocument(doc: Document, query: string, occurrence: number): Range | null {
+  const wanted = prepareQuery(query);
+  if (wanted.length === 0) return null;
   const nodes = readableTextNodes(doc);
-  const span =
-    findInPieces(
-      nodes.map((node) => node.data),
-      query,
-      occurrence
-    ) ??
-    // ブラウザがマークアップを直す本では、2 つの側の答えが食い違うことがある。それでも
-    // 最初の一致の方が、章の先頭よりよい
-    (occurrence > 0 ? findInPieces(nodes.map((node) => node.data), query, 0) : null);
+  // ブラウザがマークアップを直す本では、2 つの側の答えが食い違うことがある。それでも
+  // 最初の一致の方が、章の先頭よりよい。1 回の走査で最初の一致も控えておく
+  const span = scanPieces(
+    nodes.map((node) => node.data),
+    wanted,
+    occurrence,
+    occurrence > 0
+  );
   if (!span) return null;
   const range = doc.createRange();
   range.setStart(nodes[span.startPiece], span.startOffset);

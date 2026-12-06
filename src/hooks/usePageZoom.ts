@@ -89,8 +89,11 @@ export function usePageZoom(ctxRef: React.RefObject<PageZoomContext>) {
       style.transform = "";
       style.transformOrigin = "";
     } else {
+      const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+      const x = camera.scale === 1 ? Math.round(camera.x * dpr) / dpr : camera.x;
+      const y = camera.scale === 1 ? Math.round(camera.y * dpr) / dpr : camera.y;
       style.transformOrigin = `${geo.block.left + geo.block.width / 2}px ${geo.block.top + geo.block.height / 2}px`;
-      style.transform = `translate(${camera.x}px, ${camera.y}px) scale(${camera.scale})`;
+      style.transform = `translate(${x}px, ${y}px) scale(${camera.scale})`;
     }
     scaleRef.current = camera.scale;
     const next: PageZoomState = {

@@ -181,6 +181,32 @@ export function noteParagraphs(note: Element): string[] {
 }
 
 /**
+ * すでに当たり判定で得た要素 `hit` が注の番号なら、そのリンクと参照先を返す。
+ * ホバー判定 (`views.ts` の `hoverTargetAt`) が同じ判定を共有できるように切り出している。
+ */
+export function matchNoteLink(
+  doc: Document,
+  hit: Element | null,
+  chapterHref: string | null
+): { href: string; link: Element; target: Element | null } | null {
+  const link = hit?.closest("a[href]");
+  if (!link || chapterHref === null) return null;
+
+  const raw = link.getAttribute("href") ?? "";
+  const href = resolveNoteHref(chapterHref, raw);
+  if (!href) return null;
+  // フラグメントだけならこの文書。そうでなければ注はよそにある
+  const target = raw.trim().startsWith("#") ? doc.getElementById(fragmentId(raw)) : null;
+  const marked = namesNoteref(link.getAttribute("epub:type"), link.getAttribute("role"));
+  const pointsAtNote =
+    !!target && !!noteElement(target) && namesNote(target.getAttribute("epub:type"), target.getAttribute("role"));
+  const looksLikeOne = looksLikeNoteMarker(link.textContent ?? "");
+  if (!marked && !pointsAtNote && !looksLikeOne) return null;
+
+  return { href, link, target };
+}
+
+/**
  * 画面のある点にある注の番号を、渡した iframe (画面のビュー) の中から探す。無ければ null。
  * `chapterHrefOf` は iframe が出す章を答え、ほかの章への番号もたどれるようにする。
  */
@@ -194,28 +220,17 @@ export function noteLinkAt(
     const box = iframe.getBoundingClientRect();
     if (clientX < box.left || clientX >= box.right || clientY < box.top || clientY >= box.bottom) continue;
     const doc = iframe.contentDocument;
+    if (!doc) return null;
     const at = pointInFrame(iframe, box, clientX, clientY);
-    const hit = doc?.elementFromPoint(at.x, at.y);
-    const link = hit?.closest("a[href]");
-    const chapterHref = chapterHrefOf(iframe);
-    if (!doc || !link || chapterHref === null) return null;
-
-    const raw = link.getAttribute("href") ?? "";
-    const href = resolveNoteHref(chapterHref, raw);
-    if (!href) return null;
-    // フラグメントだけならこの文書。そうでなければ注はよそにある
-    const target = raw.trim().startsWith("#") ? doc.getElementById(fragmentId(raw)) : null;
-    const marked = namesNoteref(link.getAttribute("epub:type"), link.getAttribute("role"));
-    const pointsAtNote =
-      !!target && !!noteElement(target) && namesNote(target.getAttribute("epub:type"), target.getAttribute("role"));
-    const looksLikeOne = looksLikeNoteMarker(link.textContent ?? "");
-    if (!marked && !pointsAtNote && !looksLikeOne) return null;
+    const hit = doc.elementFromPoint(at.x, at.y);
+    const matched = matchNoteLink(doc, hit, chapterHrefOf(iframe));
+    if (!matched) return null;
 
     // リンク自身の箱を、ウィンドウの座標に移したもの
-    const own = link.getBoundingClientRect();
+    const own = matched.link.getBoundingClientRect();
     const scale = frameScale(iframe, box);
     const rect = new DOMRect(box.left + own.left * scale.x, box.top + own.top * scale.y, own.width * scale.x, own.height * scale.y);
-    return { href, rect, target };
+    return { href: matched.href, rect, target: matched.target };
   }
   return null;
 }

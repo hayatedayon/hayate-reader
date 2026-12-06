@@ -8,6 +8,7 @@ import {
   cleanupIframe,
   createChapterIframe,
   destroyView,
+  hoverTargetAt,
   imageSourceAt,
   measureFixedBlock,
   paneSide,
@@ -67,11 +68,27 @@ describe("createChapterIframe", () => {
   });
 
   it("lets go of the chapter's document when the frame goes", () => {
-    const iframe = createChapterIframe(chapter, settings, "vertical");
+    const iframe = createChapterIframe(chapter, settings, "vertical", { onLoad: () => {} });
     document.body.append(iframe);
     cleanupIframe(iframe);
     expect(iframe.isConnected).toBe(false);
+    expect(iframe.onload).toBeNull();
     expect(revoked).toEqual([blobs[0]]);
+  });
+
+  it("clears images and body content inside the frame before detaching", () => {
+    const iframe = document.createElement("iframe");
+    iframe.onload = () => {};
+    document.body.append(iframe);
+    const doc = iframe.contentDocument!;
+    setBody(doc, `<img src="book-resource://localhost/t/a.png" srcset="a.png 2x"><p>text</p>`);
+    const img = doc.querySelector("img")!;
+    cleanupIframe(iframe);
+    expect(iframe.isConnected).toBe(false);
+    expect(iframe.onload).toBeNull();
+    expect(img.hasAttribute("src")).toBe(false);
+    expect(img.hasAttribute("srcset")).toBe(false);
+    expect(doc.body.childNodes.length).toBe(0);
   });
 });
 
@@ -121,6 +138,40 @@ describe("imageSourceAt", () => {
     image.getBoundingClientRect = () => new DOMRect(0, 0, 300, 400);
     right.doc.elementFromPoint = () => image;
     expect(imageSourceAt([left.iframe, right.iframe], 450, 10)).toBe("blob:book/1");
+  });
+
+  it("resolves hover targets (note, image, link) with a single elementFromPoint call", () => {
+    const { iframe, doc } = frame(
+      `<a id="note" epub:type="noteref" href="#n1">1</a>` +
+        `<a id="imglink" href="ch2.xhtml"><img id="pic" src="book-resource://localhost/t/a.png"/></a>` +
+        `<a id="link" href="ch2.xhtml">次章</a>` +
+        `<p id="plain">本文</p>`
+    );
+    const pic = doc.getElementById("pic")!;
+    pic.getBoundingClientRect = () => new DOMRect(0, 0, 300, 400);
+    let currentHit: Element | null = null;
+    const hitSpy = vi.fn(() => currentHit);
+    doc.elementFromPoint = hitSpy;
+    const opts = { allowImage: true, chapterHrefOf: () => "text/ch1.xhtml" };
+
+    currentHit = doc.getElementById("note");
+    expect(hoverTargetAt([iframe], 20, 20, opts)).toBe("note");
+    expect(hitSpy).toHaveBeenCalledTimes(1);
+
+    // リンクの中の大きな画像は画像が優先、固定ページ (allowImage: false) ではリンクになる
+    currentHit = pic;
+    expect(hoverTargetAt([iframe], 20, 20, opts)).toBe("image");
+    expect(hitSpy).toHaveBeenCalledTimes(2);
+    expect(hoverTargetAt([iframe], 20, 20, { ...opts, allowImage: false })).toBe("link");
+    expect(hitSpy).toHaveBeenCalledTimes(3);
+
+    currentHit = doc.getElementById("link");
+    expect(hoverTargetAt([iframe], 20, 20, opts)).toBe("link");
+    expect(hitSpy).toHaveBeenCalledTimes(4);
+
+    currentHit = doc.getElementById("plain");
+    expect(hoverTargetAt([iframe], 20, 20, opts)).toBeNull();
+    expect(hitSpy).toHaveBeenCalledTimes(5);
   });
 });
 
@@ -259,5 +310,67 @@ describe("buildFixedView", () => {
     expect(measureFixedBlock(view.row)).toEqual({ left: 383, top: 0, width: 233, height: 700 });
     expect(measureFixedBlock(document.createElement("div"))).toBeNull();
     destroyView(view);
+  });
+
+  it("gives both spread pages identical physical-pixel-aligned widths and seam under fractional DPR", () => {
+    const prevDpr = window.devicePixelRatio;
+    Object.defineProperty(window, "devicePixelRatio", { value: 1.5, configurable: true });
+    try {
+      const oddSpreadLayout: ReflowLayout = {
+        ...layout(true),
+        containerWidth: 1707, // 2560 / 1.5 の丸め幅
+        containerHeight: 960,
+      };
+      const ctx: ViewContext = {
+        ...context("fit"),
+        chapterViewport: () => ({ width: 1178, height: 1667 }),
+      };
+      const view = buildFixedView(page, page, 1, oddSpreadLayout, ctx);
+      const spread = view.row.firstElementChild as HTMLElement;
+      const [leftCell, rightCell] = Array.from(spread.children) as HTMLElement[];
+      const leftWidth = parseFloat(leftCell.style.flexBasis);
+      // 1707 / 2 = 853.5 → 1.5x で物理ピクセル整数になる 852px (1278 物理px) にそろえる
+      expect(leftWidth).toBe(852);
+      expect(rightCell.style.flexGrow).toBe("1");
+      const panes = Array.from(view.row.querySelectorAll<HTMLElement>("[data-fixed-pane]"));
+      expect(panes).toHaveLength(2);
+      expect(panes[0].style.width).toBe(panes[1].style.width);
+      expect(panes[0].style.height).toBe(panes[1].style.height);
+      const paneWidth = parseFloat(panes[0].style.width);
+      expect(paneWidth % 2).toBe(0);
+      destroyView(view);
+    } finally {
+      Object.defineProperty(window, "devicePixelRatio", { value: prevDpr, configurable: true });
+    }
+  });
+
+  it("aligns the spread seam to a whole physical pixel at 110% DPR (1002 CSS px)", () => {
+    const prevDpr = window.devicePixelRatio;
+    Object.defineProperty(window, "devicePixelRatio", { value: 1.1, configurable: true });
+    try {
+      const spreadLayout: ReflowLayout = {
+        ...layout(true),
+        containerWidth: 1002,
+        containerHeight: 700,
+      };
+      const ctx: ViewContext = {
+        ...context("fit"),
+        chapterViewport: () => ({ width: 1178, height: 1667 }),
+      };
+      const view = buildFixedView(page, page, 1, spreadLayout, ctx);
+      const spread = view.row.firstElementChild as HTMLElement;
+      const [leftCell, rightCell] = Array.from(spread.children) as HTMLElement[];
+      const leftWidth = parseFloat(leftCell.style.flexBasis);
+      expect(leftWidth * 1.1).toBeCloseTo(551, 3);
+      expect(rightCell.style.flexGrow).toBe("1");
+      const panes = Array.from(view.row.querySelectorAll<HTMLElement>("[data-fixed-pane]"));
+      expect(panes).toHaveLength(2);
+      expect(panes[0].style.width).toBe(panes[1].style.width);
+      expect(panes[0].style.height).toBe(panes[1].style.height);
+      expect(Number.isInteger(parseFloat(panes[0].style.width))).toBe(true);
+      destroyView(view);
+    } finally {
+      Object.defineProperty(window, "devicePixelRatio", { value: prevDpr, configurable: true });
+    }
   });
 });

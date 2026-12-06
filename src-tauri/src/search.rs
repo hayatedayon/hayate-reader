@@ -114,11 +114,41 @@ pub fn search_text(
     room: usize,
     hits: &mut Vec<SearchHit>,
 ) -> usize {
+    let Some(&first_wanted) = query.first() else {
+        return 0;
+    };
+    // 問い合わせの先頭文字が fold で一意に決まる CJK や非英字 ASCII なら、
+    // 一致しない部分をバイト列検索でまとめて飛ばす。ASCII 英字は純 ASCII のバイトだけを
+    // 大文字・小文字無視で飛ばし、非 ASCII 文字 (Kelvin 記号 K → k など) は match_end に渡す。
+    let caseless_exact = first_wanted != SPACE
+        && (('\u{3001}'..='\u{9fff}').contains(&first_wanted)
+            || (first_wanted.is_ascii() && !first_wanted.is_ascii_alphabetic()));
+    let ascii_letter = first_wanted
+        .is_ascii_lowercase()
+        .then_some(first_wanted as u8);
+    let bytes = text.as_bytes();
+
     // その場で 1 文字ずつたどる。長編小説の章は 100 万字あり、問い合わせのたびに文字の
     // 並びとして (そろえたものもまた) 写し出すと、本文そのものの 8 倍のメモリを使っていた
     let mut found = 0;
     let mut at = 0;
-    while let Some(first) = text[at..].chars().next() {
+    while at < bytes.len() {
+        if caseless_exact {
+            let Some(rel) = text[at..].find(first_wanted) else {
+                break;
+            };
+            at += rel;
+        } else if let Some(target) = ascii_letter {
+            while at < bytes.len() && bytes[at] < 0x80 && !bytes[at].eq_ignore_ascii_case(&target) {
+                at += 1;
+            }
+            if at >= bytes.len() {
+                break;
+            }
+        }
+        let Some(first) = text[at..].chars().next() else {
+            break;
+        };
         let Some(end) = match_end(text, at, query) else {
             at += first.len_utf8();
             continue;
@@ -258,7 +288,14 @@ impl BookTexts {
 
 /// 結果の一覧に出す、1 行にした本文の一部。
 fn context(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+    let mut out = String::with_capacity(text.len());
+    for (index, word) in text.split_whitespace().enumerate() {
+        if index > 0 {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
+    out
 }
 
 /// 本文をページの一部として読まない要素
@@ -661,5 +698,30 @@ mod tests {
         );
         assert_eq!(prepare_query("A\tB"), Some(vec!['a', SPACE, 'b']));
         assert_eq!(prepare_query("\n\u{3000}"), None);
+    }
+
+    #[test]
+    fn prefix_skipping_is_equivalent_to_full_unicode_folding() {
+        // 先頭一致の高速化で仮定している Unicode の性質を全符号点で確かめる
+        for c in '\0'..=char::MAX {
+            let folded = fold(c);
+            if ('\u{3001}'..='\u{9fff}').contains(&folded)
+                || (folded.is_ascii() && !folded.is_ascii_alphabetic() && folded != SPACE)
+            {
+                assert_eq!(
+                    c, folded,
+                    "非同一文字 {c:?} が {folded:?} に畳まれるため完全一致スキップできない"
+                );
+            }
+            if c.is_ascii() && folded.is_ascii_lowercase() {
+                assert!((c as u8).eq_ignore_ascii_case(&(folded as u8)), "{c:?}");
+            }
+        }
+        // Kelvin 記号 (U+212A) は ASCII ではないが 'k' に畳まれるので取りこぼさない
+        let (found, hits) = search_now("300\u{212a} and k and K", "k", 10);
+        assert_eq!(found, 3);
+        assert_eq!(hits[0].matched, "\u{212a}");
+        assert_eq!(hits[1].matched, "k");
+        assert_eq!(hits[2].matched, "K");
     }
 }

@@ -76,6 +76,21 @@ describe("firstNotBefore and lastNotAfter", () => {
     expect(found).toMatchObject({ first: 5000, last: 5299 });
     expect(found.calls.length).toBeLessThan(60);
   });
+
+  it("memoizes placeAt across none runs within a search", () => {
+    const list = places("b" + "n".repeat(40) + "o" + "n".repeat(40) + "a");
+    const counts = new Map<number, number>();
+    const placeAt = (i: number) => {
+      counts.set(i, (counts.get(i) ?? 0) + 1);
+      return list[i];
+    };
+    // "none" は後ろの "o" と同じ場所とみなすので 1、lastNotAfter は前の "o" とみなすので 81
+    expect(firstNotBefore(list.length, placeAt)).toBe(1);
+    for (const count of counts.values()) expect(count).toBe(1);
+    counts.clear();
+    expect(lastNotAfter(list.length, placeAt)).toBe(81);
+    for (const count of counts.values()) expect(count).toBe(1);
+  });
 });
 
 /** 章の文書。本文は包む要素の中 (chapterHtml.ts と同じ形) */

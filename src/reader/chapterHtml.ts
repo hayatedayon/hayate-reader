@@ -18,6 +18,7 @@ import { MONOSPACE_STACK, resolveFontStack, resolveThemeColors, usesBundledFont 
 import { appBaseUrl, bundledFontFaces, bundledFontsIn, preloadBundledFonts } from "../theme/bundledFonts";
 import { selectionColor } from "../theme/colors";
 import { extractBookSelectors, type BookSelectors, unwrapSvgImage } from "./content";
+import { ceilFloat32Scale } from "./rendition";
 import type { FixedPageParams, WritingMode } from "./types";
 import { HIGHLIGHT_COLORS, type HighlightColor } from "./annotations";
 import { highlightName } from "./selection";
@@ -290,10 +291,19 @@ const SCROLLBAR_HIDING_CSS = `
 `;
 
 // 固定レイアウト (pre-paginated): 文書は宣言したビューポートの大きさを保ち、描く枠に
-// 合わせて全体を縮める。
-const getFixedLayoutStyles = (themeSettings: ThemeSettings, fixed: FixedPageParams): string => {
+// 合わせて全体を縮める。見開きの左ページは右端 (ノド側) を基点にして、丸め誤差が
+// 2 ページの真ん中の継ぎ目に出ないようにする。
+const getFixedLayoutStyles = (
+  themeSettings: ThemeSettings,
+  fixed: FixedPageParams,
+  side: PaneSide = "single"
+): string => {
   const colors = resolveThemeColors(themeSettings);
-  const { viewport, scale } = fixed;
+  const { viewport } = fixed;
+  const rawWidth = viewport.width * fixed.scale;
+  const targetWidth = Math.abs(rawWidth - Math.round(rawWidth)) < 1e-6 ? Math.round(rawWidth) : rawWidth;
+  const scale = ceilFloat32Scale(targetWidth, viewport.width);
+  const anchorRight = side === "left";
   return `
     * {
       box-sizing: border-box;
@@ -315,15 +325,15 @@ const getFixedLayoutStyles = (themeSettings: ThemeSettings, fixed: FixedPagePara
       height: ${viewport.height}px !important;
       overflow: hidden;
       transform: scale(${scale});
-      transform-origin: top left;
+      transform-origin: ${anchorRight ? "top right" : "top left"};
       /* 自分の <body> に writing-mode: vertical-rl を指定する本 (日本の漫画の表紙によくある)
           は、その向きが最初の包含ブロックに伝わり、body を右端から内側へ組む。上の縮小は
          transform なので、レイアウト上の body の幅は宣言したビューポートの幅のままで、
-         iframe は枠の幅しかない。body が左にはみ出して切れてしまう。左上に留めて、縮小が
-         想定する場所にページを置く。 */
+         iframe は枠の幅しかない。body が左にはみ出して切れてしまう。見開きの左ページは右上
+         (ノド側)、それ以外は左上に留めて、縮小が想定する場所にページを置く。 */
       position: absolute;
       top: 0;
-      left: 0;
+      ${anchorRight ? "right: 0;" : "left: 0;"}
     }
     #epub-content-wrapper {
       width: ${viewport.width}px;
@@ -365,8 +375,11 @@ export const TEXT_FOLLOWS_ATTRIBUTE = "data-text-follows";
  * 文字のノードの親が変わる)。読み取るのは、見出しの終わりのタグの後ろの空白・`br`・コメントを
  * 飛ばした先が `<` でない (文字) ことだけ。先に要素が見つかる見出しには何もしない (すでに箱が付く)。
  */
-export const markHeadingsBeforeText = (html: string): string =>
-  html.replace(
+const HAS_HEADING_TAG = /<h[1-6][\s/>]/i;
+
+export const markHeadingsBeforeText = (html: string): string => {
+  if (!HAS_HEADING_TAG.test(html)) return html;
+  return html.replace(
     // 見出しの中身は、次の見出しの開始タグの手前までしか探さない (閉じていない見出しが多い章でも
     // 探す長さが積み重ならない。見出しの入れ子は HTML で許されない)
     /(<h([1-6]))(?=[\s/>])([^>]*>(?:(?!<\/h\2[\s>]|<h[1-6][\s/>])[\s\S])*<\/h\2\s*>(?:\s|<br\s*\/?>|<!--[\s\S]*?-->)*[^<\s])/gi,
@@ -374,6 +387,7 @@ export const markHeadingsBeforeText = (html: string): string =>
     // 開始タグを切り違えても、足すのは名前の直後なので壊れない
     (_match, open: string, _level: string, rest: string) => `${open} ${TEXT_FOLLOWS_ATTRIBUTE}${rest}`
   );
+};
 
 // リフローのレイアウト: iframe の中で、CSS の段組みで章をページに分ける
 const getReflowableStyles = (
@@ -833,6 +847,17 @@ const selectorsOf = (chapter: ChapterContent): BookSelectors => {
   return selectors;
 };
 
+/** 見出しの印付けを済ませた章の body。同じ章を見開きや設定変更で組み直すたびに正規表現を走らせない */
+const markedBodies = new WeakMap<ChapterContent, string>();
+
+const markedBodyOf = (chapter: ChapterContent, body: string): string => {
+  const cached = markedBodies.get(chapter);
+  if (cached !== undefined) return cached;
+  const marked = markHeadingsBeforeText(body);
+  markedBodies.set(chapter, marked);
+  return marked;
+};
+
 // テーマのスタイルとページ分けの包む要素を付けて、HTML を組み立てる
 export const buildChapterHtml = (
   chapter: ChapterContent,
@@ -842,7 +867,7 @@ export const buildChapterHtml = (
 ): string => {
   const { fixed, imageOnly = false, forceWritingMode = false, side = "single", paneWidth, language } = options;
   const themeStyles = fixed
-    ? getFixedLayoutStyles(themeSettings, fixed)
+    ? getFixedLayoutStyles(themeSettings, fixed, side)
     : getReflowableStyles(
         themeSettings,
         writingMode,
@@ -878,7 +903,7 @@ export const buildChapterHtml = (
     /<body([^>]*)>([\s\S]*)<\/body>/i,
     (_match, attrs: string, body: string) =>
       `<body${attrs}><div id="epub-content-wrapper"${wrapperClass}>${
-        imageOnly ? unwrapSvgImage(body) : fixed ? body : markHeadingsBeforeText(body)
+        imageOnly ? unwrapSvgImage(body) : fixed ? body : markedBodyOf(chapter, body)
       }</div></body>`
   );
 };

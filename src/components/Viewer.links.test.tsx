@@ -139,6 +139,69 @@ describe("a click on the page", () => {
     expect(t.zone.classList.contains("over-note")).toBe(false);
   });
 
+  it("coalesces rapid mousemove events per animation frame and skips hover while dragging", () => {
+    const frames: FrameRequestCallback[] = [];
+    const raf = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => frames.push(cb));
+    const caf = vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+    try {
+      const hoverAt = vi.fn((x: number) => (x >= 80 ? ("link" as const) : null));
+      const { container } = renderComponent(
+        <Viewer
+          isLoading={false}
+          error={null}
+          chapterError={null}
+          onRetryChapter={() => {}}
+          onDismissChapterError={() => {}}
+          hasBook
+          writingMode="vertical"
+          pageDirection="rtl"
+          onOpenFile={() => {}}
+          onPrev={() => {}}
+          onNext={() => {}}
+          imageAt={() => null}
+          onOpenImage={() => {}}
+          noteAt={() => null}
+          onOpenNote={() => {}}
+          linkAt={() => null}
+          onOpenLink={() => {}}
+          hoverAt={hoverAt}
+          onSelectStart={() => false}
+          onSelectMove={() => {}}
+          onSelectEnd={() => {}}
+          onClickText={() => false}
+          hasMenu={false}
+          onCloseMenu={() => {}}
+          recentBooks={[]}
+          onOpenRecent={() => {}}
+          onForgetRecent={() => {}}
+        />
+      );
+      const zone = container.querySelector<HTMLElement>(".nav-zone-left")!;
+      // 1 フレーム内の連続 mousemove は先頭と末尾だけにまとめる
+      act(() => {
+        for (let x = 10; x <= 90; x += 10) {
+          zone.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, clientX: x, clientY: 50 }));
+        }
+      });
+      expect(hoverAt).toHaveBeenCalledTimes(1);
+      expect(zone.classList.contains("over-link")).toBe(false);
+      act(() => frames.splice(0).forEach((cb) => cb(0)));
+      expect(hoverAt).toHaveBeenCalledTimes(2);
+      expect(hoverAt).toHaveBeenLastCalledWith(90, 50);
+      expect(zone.classList.contains("over-link")).toBe(true);
+
+      // ドラッグ中はホバー判定を呼ばない
+      hoverAt.mockClear();
+      act(() => void zone.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0, clientX: 50, clientY: 50 })));
+      act(() => void zone.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, clientX: 60, clientY: 50 })));
+      expect(hoverAt).not.toHaveBeenCalled();
+      act(() => void window.dispatchEvent(new MouseEvent("mouseup", { clientX: 60, clientY: 50 })));
+    } finally {
+      raf.mockRestore();
+      caf.mockRestore();
+    }
+  });
+
   it("opens the marker's menu instead of following a link whose text is marked", () => {
     const t = setup({ linkAt: bookLink, marked: true });
     t.click();

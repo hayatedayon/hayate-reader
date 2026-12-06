@@ -30,7 +30,7 @@ import {
   type PageSize,
 } from "./scrollLayout";
 import type { PageDirection, ViewportSize, WritingMode } from "./types";
-import { buildChapterBlob, createChapterIframeFromUrl } from "./views";
+import { buildChapterBlob, cleanupIframe, createChapterIframeFromUrl } from "./views";
 
 export interface ScrollViewOptions {
   /** スクロールする枠を置く入れ物 */
@@ -83,6 +83,8 @@ export class ScrollView {
   private readonly track: HTMLDivElement;
   private opts: ScrollViewOptions;
   private sizes: (PageSize | undefined)[];
+  /** 正の大きさが分かっているページの数。全ページ分そろうと `estimateRatio` の計算を省ける */
+  private knownSizes = 0;
   private heights: Float64Array = new Float64Array(0);
   private tops: Float64Array = new Float64Array(1);
   /** 幅の倍率 (1 が窓の幅) */
@@ -143,7 +145,13 @@ export class ScrollView {
 
   /** いまの大きさで高さと位置を決め直し、持っているページに写す */
   private layout() {
-    const ratio = estimateRatio(this.sizes, this.opts.fallback);
+    // 全ページの大きさが分かっていれば見積もりの比は使われないのでソートを省く
+    const ratio =
+      this.knownSizes >= this.sizes.length
+        ? this.opts.fallback.width > 0 && this.opts.fallback.height > 0
+          ? this.opts.fallback.height / this.opts.fallback.width
+          : 1.5
+        : estimateRatio(this.sizes, this.opts.fallback);
     this.heights = pageHeights(this.sizes, this.pageWidth, ratio);
     this.tops = pageTops(this.heights);
     this.track.style.width = `${this.pageWidth}px`;
@@ -194,6 +202,10 @@ export class ScrollView {
   private recordSize(index: number, size: ViewportSize) {
     const known = this.sizes[index];
     if (known && known.width === size.width && known.height === size.height) return;
+    const wasValid = !!known && known.width > 0 && known.height > 0;
+    const isValid = size.width > 0 && size.height > 0;
+    if (!wasValid && isValid) this.knownSizes += 1;
+    else if (wasValid && !isValid) this.knownSizes -= 1;
     this.sizes[index] = { width: size.width, height: size.height };
     if (this.relayoutFrame) return;
     this.relayoutFrame = requestAnimationFrame(() => {
@@ -266,20 +278,26 @@ export class ScrollView {
     }
   }
 
-  private unmount(index: number) {
+  private unmount(index: number, publish = true): boolean {
     const entry = this.mounted.get(index);
-    if (!entry) return;
+    if (!entry) return false;
     this.mounted.delete(index);
+    cleanupIframe(entry.iframe);
     entry.slot.remove();
     entry.urls.forEach((url) => URL.revokeObjectURL(url));
-    this.publishIframes();
+    if (publish) this.publishIframes();
+    return true;
   }
 
-  private unmountAll() {
-    Array.from(this.mounted.keys()).forEach((index) => this.unmount(index));
+  private unmountAll(publish = true) {
+    let removed = false;
+    for (const index of Array.from(this.mounted.keys())) {
+      if (this.unmount(index, false)) removed = true;
+    }
     this.documents.forEach(({ url }) => URL.revokeObjectURL(url));
     this.documents.clear();
     this.documentBytes = 0;
+    if (publish && removed) this.publishIframes();
   }
 
   private publishIframes() {
@@ -318,9 +336,13 @@ export class ScrollView {
 
     const { first, last } = visibleRange(this.tops, top, height);
     const plan = mountWindow(first, last, this.opts.total, this.direction);
+    let unmounted = false;
     for (const index of Array.from(this.mounted.keys())) {
-      if (index < plan.keepFrom || index > plan.keepTo) this.unmount(index);
+      if (index < plan.keepFrom || index > plan.keepTo) {
+        if (this.unmount(index, false)) unmounted = true;
+      }
     }
+    if (unmounted) this.publishIframes();
     for (const index of plan.wanted) {
       if (this.mounting.size >= MAX_MOUNTING) break;
       if (this.mounted.has(index) || this.mounting.has(index) || this.failed.has(index)) continue;
@@ -549,7 +571,12 @@ export class ScrollView {
     if (this.relayoutFrame) cancelAnimationFrame(this.relayoutFrame);
     cancelAnimationFrame(this.leftFrame);
     this.host.removeEventListener("scroll", this.onScroll);
-    this.unmountAll();
+    this.unmountAll(false);
+    this.sizes = [];
+    this.heights = new Float64Array(0);
+    this.tops = new Float64Array(0);
+    this.failed.clear();
+    this.failedSizes.clear();
     this.host.remove();
     this.opts.onIframes([]);
   }

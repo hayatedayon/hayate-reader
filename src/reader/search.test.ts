@@ -86,6 +86,15 @@ describe("findInPieces", () => {
   it("finds nothing for an empty query", () => {
     expect(findInPieces(["abc"], "  ", 0)).toBeNull();
   });
+
+  it("handles empty pieces and space runs spanning multiple pieces", () => {
+    expect(findInPieces(["", "a", "", "  ", "\n\u3000", "", "b", ""], "a b", 0)).toEqual({
+      startPiece: 1,
+      startOffset: 0,
+      endPiece: 6,
+      endOffset: 1,
+    });
+  });
 });
 
 describe("spaces in the query", () => {

@@ -44,6 +44,8 @@ export function useChromeIdle(enabled: boolean) {
   const [idle, setIdle] = useState(false);
   const hoveringRef = useRef(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** 最後にポインタが動いた時刻。mousemove ごとにタイマーを張り直さず、満了時に残りだけ延ばす */
+  const lastMoveRef = useRef(0);
 
   const cancel = useCallback(() => {
     if (timerRef.current) {
@@ -52,23 +54,34 @@ export function useChromeIdle(enabled: boolean) {
     }
   }, []);
 
-  /** 少ししたら隠す */
+  /** 少ししたら隠す。途中でポインタが動いていれば、その時点から `IDLE_DELAY_MS` まで延ばす */
   const schedule = useCallback(
     (delay: number = IDLE_DELAY_MS) => {
       cancel();
       if (hoveringRef.current) return;
-      timerRef.current = setTimeout(() => {
-        timerRef.current = null;
-        setIdle(true);
-      }, delay);
+      const arm = (wait: number) => {
+        timerRef.current = setTimeout(() => {
+          timerRef.current = null;
+          if (hoveringRef.current) return;
+          const remaining = lastMoveRef.current > 0 ? lastMoveRef.current + IDLE_DELAY_MS - Date.now() : 0;
+          if (remaining > 0) {
+            arm(remaining);
+            return;
+          }
+          setIdle(true);
+        }, wait);
+      };
+      arm(delay);
     },
     [cancel]
   );
 
   /** 出して、少ししたら隠す */
   const wake = useCallback(() => {
+    lastMoveRef.current = Date.now();
     setIdle(false);
-    schedule();
+    // すでにタイマーが動いていれば張り直さず、満了時に lastMoveRef から残り時間を延ばす
+    if (timerRef.current === null) schedule();
   }, [schedule]);
 
   useEffect(() => {
@@ -77,12 +90,14 @@ export function useChromeIdle(enabled: boolean) {
       cancel();
       return;
     }
+    lastMoveRef.current = 0;
     schedule(FIRST_IDLE_DELAY_MS);
     const onMove = () => wake();
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey || !isReadingKey(e.key)) return;
       if (hoveringRef.current) return;
       cancel();
+      lastMoveRef.current = 0;
       setIdle(true);
     };
     window.addEventListener("mousemove", onMove);
@@ -99,12 +114,15 @@ export function useChromeIdle(enabled: boolean) {
       hoveringRef.current = hovering;
       if (hovering) {
         cancel();
+        lastMoveRef.current = 0;
         setIdle(false);
       } else if (enabled) {
-        wake();
+        lastMoveRef.current = Date.now();
+        setIdle(false);
+        schedule();
       }
     },
-    [cancel, enabled, wake]
+    [cancel, enabled, schedule]
   );
 
   return { idle: enabled && idle, setHovering };

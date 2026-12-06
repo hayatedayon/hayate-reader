@@ -5,7 +5,7 @@
 // 返ってきたものを持ち、遅れて届いた答え (古い問い合わせのものや、前の本のもの) を出さずに
 // 捨てる。検索を始めると、Rust 側でも前の検索を止める。
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { Channel } from "@tauri-apps/api/core";
 import { searchBook } from "../api";
 import { toReaderError, type ReaderError } from "../i18n/errors";
@@ -70,5 +70,6 @@ export function useBookSearch(bookPath: string | null) {
   );
 
   const current = state.bookPath === bookPath ? state.search : IDLE;
-  return { ...current, search };
+  // 検索状態が変わらないページ送りでも Sidebar の memo が効くよう参照を保つ
+  return useMemo(() => ({ ...current, search }), [current, search]);
 }

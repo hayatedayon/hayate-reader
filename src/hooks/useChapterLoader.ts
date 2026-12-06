@@ -51,6 +51,7 @@ export function chaptersToEvict(
 ): number[] {
   let total = 0;
   for (const size of sizes.values()) total += size;
+  if (total <= budget) return [];
   const out: number[] = [];
   const farthestFirst = [...sizes.keys()]
     .filter((index) => Math.abs(index - current) > keep)
@@ -65,6 +66,8 @@ export function chaptersToEvict(
 
 export function useChapterLoader(ctxRef: React.RefObject<ChapterLoaderContext>) {
   const cacheRef = useRef<Map<number, ChapterContent>>(new Map());
+  /** キャッシュ中のマークアップの合計文字数。予算内の間は退避計算を省く */
+  const cachedCharsRef = useRef(0);
   /**
    * 届く途中の章の取得 (要るときのものも先読みも)。先読みがまだ動いている間に着いたページは、
    * Rust 側に 2 回目を頼まずにそれを待つ。
@@ -81,11 +84,24 @@ export function useChapterLoader(ctxRef: React.RefObject<ChapterLoaderContext>) 
   const keep = useCallback(
     (chapters: [number, ChapterContent][]) => {
       const cache = cacheRef.current;
-      for (const [index, chapter] of chapters) cache.set(index, chapter);
+      for (const [index, chapter] of chapters) {
+        const previous = cache.get(index);
+        if (previous) cachedCharsRef.current -= previous.content.length;
+        cache.set(index, chapter);
+        cachedCharsRef.current += chapter.content.length;
+      }
+      if (cachedCharsRef.current <= MAX_CACHED_CHARS) return;
       const { currentChapter, prerenderAhead } = ctxRef.current;
-      const sizes = new Map([...cache].map(([index, chapter]) => [index, chapter.content.length]));
+      const sizes = new Map<number, number>();
+      for (const [index, chapter] of cache) sizes.set(index, chapter.content.length);
       const nearby = Math.max(PREFETCH_AHEAD_MIN, prerenderAhead * 2 + 4);
-      for (const index of chaptersToEvict(sizes, currentChapter, nearby, MAX_CACHED_CHARS)) cache.delete(index);
+      for (const index of chaptersToEvict(sizes, currentChapter, nearby, MAX_CACHED_CHARS)) {
+        const evicted = cache.get(index);
+        if (evicted) {
+          cachedCharsRef.current -= evicted.content.length;
+          cache.delete(index);
+        }
+      }
     },
     [ctxRef]
   );
@@ -176,6 +192,7 @@ export function useChapterLoader(ctxRef: React.RefObject<ChapterLoaderContext>) 
   /** すべてを忘れる。違う本か、本が無くなった。 */
   const reset = useCallback(() => {
     cacheRef.current = new Map();
+    cachedCharsRef.current = 0;
     requestsRef.current.clear();
     prefetchRef.current = { busy: false, direction: 1, lastChapter: 0, failed: new Set() };
   }, []);

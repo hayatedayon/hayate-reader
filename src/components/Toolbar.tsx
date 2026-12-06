@@ -7,6 +7,7 @@
 // 読んでいる間は、ポインタを動かすまでボタンを隠す (`idle`。hooks/useChromeIdle.ts)。
 // ツールバーの帯は残すので、本文の場所は変わらずページの区切りも動かない。
 
+import { memo } from "react";
 import { useI18n } from "../i18n/useI18n";
 
 interface ToolbarProps {
@@ -39,7 +40,7 @@ interface ToolbarProps {
   onHoverChange: (hovering: boolean) => void;
 }
 
-export function Toolbar({
+export const Toolbar = memo(function Toolbar({
   title,
   author,
   onOpenFile,
@@ -232,4 +233,4 @@ export function Toolbar({
       </div>
     </header>
   );
-}
+});

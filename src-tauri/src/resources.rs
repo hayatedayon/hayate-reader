@@ -29,7 +29,7 @@ use std::sync::{Arc, Mutex};
 use tauri::http::{header, Request, Response, StatusCode};
 use zip::ZipArchive;
 
-use crate::epub::archive::read_entry_capped;
+use crate::epub::archive::read_zip_entry_capped;
 
 /// webview に登録する URI のスキーム
 pub const SCHEME: &str = "book-resource";
@@ -104,6 +104,17 @@ impl ArchiveResources {
         }
     }
 
+    /// WebView に返す `Cache-Control`。
+    /// コミックのページ画像 (`Servable::Pages`) は 1 ページ限りで章をまたいで共有されないため、
+    /// WebView の HTTP キャッシュに数百 MB 溜め込まないよう `no-store` にする。
+    /// EPUB・青空文庫のフォントや共通画像はトークン単位で不変なのでキャッシュして共有する
+    fn cache_control(&self) -> &'static str {
+        match &self.servable {
+            Servable::Pages(_) => "no-store",
+            Servable::Epub | Servable::Illustrations(_) => "private, max-age=86400, immutable",
+        }
+    }
+
     /// 返す項目なら、項目 `name` とそのメディアタイプ。
     pub fn read(&self, name: &str) -> Result<(Vec<u8>, &'static str), String> {
         let not_served = || format!("Not served: {name}");
@@ -124,7 +135,7 @@ impl ArchiveResources {
             }
         };
         let bytes = match archive.by_name(name) {
-            Ok(mut entry) => read_entry_capped(&mut entry, name),
+            Ok(mut entry) => read_zip_entry_capped(&mut entry, name),
             Err(e) => Err(format!("{name}: {e}")),
         };
         if let Ok(mut idle) = self.idle.lock() {
@@ -230,9 +241,8 @@ pub fn respond(tokens: &ResourceTokens, request: &Request<Vec<u8>>) -> Response<
                     header::CONTENT_SECURITY_POLICY,
                     "default-src 'none'; style-src 'unsafe-inline'",
                 )
-                // トークンは本を開き直すたびに変わるので、その下にキャッシュされたものが
-                // 古くなることはない
-                .header(header::CACHE_CONTROL, "private, max-age=86400, immutable");
+                // コミックのページ画像は no-store、EPUB のフォントや共通リソースはトークン単位で共有する
+                .header(header::CACHE_CONTROL, resources.cache_control());
             // フォントは CORS のモードで取られ、章のオリジンはこのスキームではなくアプリの
             // もの。本を守るのはトークン
             if mime.starts_with("font/") {
@@ -486,6 +496,10 @@ mod tests {
         assert_eq!(font.status(), StatusCode::OK);
         assert_eq!(font.headers()[header::CONTENT_TYPE], "font/woff2");
         assert_eq!(font.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
+        assert_eq!(
+            font.headers()[header::CACHE_CONTROL],
+            "private, max-age=86400, immutable"
+        );
     }
 
     #[test]
@@ -497,6 +511,7 @@ mod tests {
         assert_eq!(resources.media_type("p1.png"), Some("image/png"));
         assert_eq!(resources.media_type("p2.png"), None);
         assert_eq!(resources.media_type("ComicInfo.xml"), None);
+        assert_eq!(resources.cache_control(), "no-store");
         assert!(!is_served("application/xhtml+xml"));
         assert!(is_served("font/otf") && is_served("image/svg+xml"));
     }

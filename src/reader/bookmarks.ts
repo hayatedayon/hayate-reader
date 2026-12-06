@@ -266,7 +266,13 @@ interface TocEntry {
   depth: number;
 }
 
+/** 目次とスパインの組ごとに、平らにした目次を覚える (本を閉じれば弱い参照から解放される) */
+const flattenedTocCache = new WeakMap<TocItem[], WeakMap<SpineItem[], TocEntry[]>>();
+
 function flattenToc(toc: TocItem[], spine: SpineItem[]): TocEntry[] {
+  let bySpine = flattenedTocCache.get(toc);
+  const cached = bySpine?.get(spine);
+  if (cached) return cached;
   const entries: TocEntry[] = [];
   const visit = (items: TocItem[], depth: number) => {
     for (const item of items) {
@@ -281,6 +287,11 @@ function flattenToc(toc: TocItem[], spine: SpineItem[]): TocEntry[] {
     }
   };
   visit(toc, 0);
+  if (!bySpine) {
+    bySpine = new WeakMap();
+    flattenedTocCache.set(toc, bySpine);
+  }
+  bySpine.set(spine, entries);
   return entries;
 }
 

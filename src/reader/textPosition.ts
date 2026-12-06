@@ -17,21 +17,39 @@ import type { WritingMode } from "./types";
 /** 本文をページの一部として読まない要素 */
 const HIDDEN = new Set(["rt", "rp", "script", "style", "title"]);
 
+interface TextIndex {
+  nodes: readonly Text[];
+  /** `offsets[i]` は `nodes[i]` より前にある UTF-16 コード単位の累計 (`offsets[nodes.length]` が合計) */
+  offsets: Uint32Array;
+}
+
 /**
- * 章の文書ごとに覚えた、読める文字のノード。章の DOM は組んだ後に文字を変えない (マーカーは
+ * 章の文書ごとに覚えた、読める文字のノードと累計位置。章の DOM は組んだ後に文字を変えない (マーカーは
  * CSS Custom Highlight API で描く。./selection.ts) ので、1 回たどれば足りる。ページを送る
  * たびに章の頭からたどり直すと、長い章ではそれだけで時間がかかる
  */
-const textNodeCache = new WeakMap<Document, readonly Text[]>();
+const textNodeCache = new WeakMap<Document, TextIndex>();
+
+function readableTextIndex(doc: Document): TextIndex {
+  const cached = textNodeCache.get(doc);
+  // 文書を開き直した (同じ枠に別の章を読み込んだ) ら、前のノードは文書から外れている
+  if (cached && (cached.nodes.length === 0 || cached.nodes[0].isConnected)) return cached;
+  const nodes = collectReadableTextNodes(doc);
+  const offsets = new Uint32Array(nodes.length + 1);
+  let total = 0;
+  for (let i = 0; i < nodes.length; i++) {
+    offsets[i] = total;
+    total += nodes[i].length;
+  }
+  offsets[nodes.length] = total;
+  const index: TextIndex = { nodes, offsets };
+  textNodeCache.set(doc, index);
+  return index;
+}
 
 /** 章の本文として読む文字のノード。読む順。文書ごとに覚えるので、返したものは変えないこと */
 export function readableTextNodes(doc: Document): readonly Text[] {
-  const cached = textNodeCache.get(doc);
-  // 文書を開き直した (同じ枠に別の章を読み込んだ) ら、前のノードは文書から外れている
-  if (cached && (cached.length === 0 || cached[0].isConnected)) return cached;
-  const nodes = collectReadableTextNodes(doc);
-  textNodeCache.set(doc, nodes);
-  return nodes;
+  return readableTextIndex(doc).nodes;
 }
 
 function collectReadableTextNodes(doc: Document): Text[] {
@@ -50,6 +68,21 @@ function collectReadableTextNodes(doc: Document): Text[] {
     if (!hidden) nodes.push(node as Text);
   }
   return nodes;
+}
+
+/** 累計 UTF-16 位置の配列から `offset` を持つ断片を二分探索で求める。終わりより後ろなら null。 */
+function locateOffsetInIndex(offsets: Uint32Array, offset: number): { piece: number; offset: number } | null {
+  if (!Number.isInteger(offset) || offset < 0) return null;
+  const count = offsets.length - 1;
+  if (count === 0 || offset >= offsets[count]) return null;
+  let lo = 0;
+  let hi = count - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (offsets[mid + 1] <= offset) lo = mid + 1;
+    else hi = mid;
+  }
+  return { piece: lo, offset: offset - offsets[lo] };
 }
 
 /**
@@ -78,8 +111,7 @@ function onScreen(rect: DOMRect, width: number, height: number): boolean {
   return rect.right > 0 && rect.left < width && rect.bottom > 0 && rect.top < height;
 }
 
-function charRect(doc: Document, node: Text, index: number): DOMRect {
-  const range = doc.createRange();
+function charRect(range: Range, node: Text, index: number): DOMRect {
   range.setStart(node, index);
   range.setEnd(node, Math.min(index + 1, node.length));
   return glyphRect(range);
@@ -119,10 +151,19 @@ function placeOfRects(rects: Iterable<DOMRect>, vertical: boolean, size: number)
  * 二分探索なので、`placeAt` を呼ぶのは数十回で済む
  */
 export function firstNotBefore(count: number, placeAt: (index: number) => Place): number {
+  const memo = new Map<number, Place>();
+  const getPlace = (index: number): Place => {
+    let place = memo.get(index);
+    if (place === undefined) {
+      place = placeAt(index);
+      memo.set(index, place);
+    }
+    return place;
+  };
   // `index` 以降で最初に場所の分かるもの
   const known = (index: number): { index: number; place: Place } => {
     for (let i = index; i < count; i++) {
-      const place = placeAt(i);
+      const place = getPlace(i);
       if (place !== "none") return { index: i, place };
     }
     return { index: count, place: "after" };
@@ -143,9 +184,18 @@ export function firstNotBefore(count: number, placeAt: (index: number) => Place)
  * ものは、その前で最後に場所の分かるものと同じ場所とみなす。すべて後ろにあれば -1
  */
 export function lastNotAfter(count: number, placeAt: (index: number) => Place): number {
+  const memo = new Map<number, Place>();
+  const getPlace = (index: number): Place => {
+    let place = memo.get(index);
+    if (place === undefined) {
+      place = placeAt(index);
+      memo.set(index, place);
+    }
+    return place;
+  };
   const known = (index: number): { index: number; place: Place } => {
     for (let i = index; i >= 0; i--) {
-      const place = placeAt(i);
+      const place = getPlace(i);
       if (place !== "none") return { index: i, place };
     }
     return { index: -1, place: "before" };
@@ -178,26 +228,27 @@ export function visibleTextRange(iframes: HTMLIFrameElement[], writingMode: Writ
       if (!doc) continue;
       const { clientWidth: width, clientHeight: height } = doc.documentElement;
       const size = vertical ? height : width;
-      const nodes = readableTextNodes(doc);
+      const { nodes, offsets } = readableTextIndex(doc);
+      if (nodes.length === 0) continue;
+      // 1 つの Range を使い回し、同じノードの計測結果も 2 回の二分探索で共有する
+      const range = doc.createRange();
+      const nodePlaceCache = new Map<number, Place>();
       const nodePlace = (index: number): Place => {
-        const range = doc.createRange();
+        let place = nodePlaceCache.get(index);
+        if (place !== undefined) return place;
         range.selectNodeContents(nodes[index]);
-        return placeOfRects(glyphRects(range), vertical, size);
+        place = placeOfRects(glyphRects(range), vertical, size);
+        nodePlaceCache.set(index, place);
+        return place;
       };
       const first = firstNotBefore(nodes.length, nodePlace);
       const last = lastNotAfter(nodes.length, nodePlace);
       if (first > last) continue;
-      // それぞれのノードより前にある文字の数
-      const offsetOf = (index: number) => {
-        let before = 0;
-        for (let i = 0; i < index; i++) before += nodes[i].length;
-        return before;
-      };
-      const firstChar = firstOnScreenChar(doc, nodes, first, last, vertical, size, width, height);
-      const lastChar = lastOnScreenChar(doc, nodes, first, last, vertical, size, width, height);
+      const firstChar = firstOnScreenChar(range, nodes, first, last, vertical, size, width, height);
+      const lastChar = lastOnScreenChar(range, nodes, first, last, vertical, size, width, height);
       if (!firstChar || !lastChar) continue;
-      const firstAt = offsetOf(firstChar.node) + firstChar.index;
-      const lastAt = offsetOf(lastChar.node) + lastChar.index;
+      const firstAt = offsets[firstChar.node] + firstChar.index;
+      const lastAt = offsets[lastChar.node] + lastChar.index;
       if (start === undefined) start = firstAt;
       end = Math.max(end ?? 0, lastAt);
     }
@@ -210,7 +261,7 @@ export function visibleTextRange(iframes: HTMLIFrameElement[], writingMode: Writ
 
 /** ノードの `first` から `last` のうち、画面にある最初の文字 */
 function firstOnScreenChar(
-  doc: Document,
+  range: Range,
   nodes: readonly Text[],
   first: number,
   last: number,
@@ -221,10 +272,10 @@ function firstOnScreenChar(
 ): { node: number; index: number } | null {
   for (let n = first; n <= last; n++) {
     const node = nodes[n];
-    const place = (i: number) => placeOfRects([charRect(doc, node, i)], vertical, size);
+    const place = (i: number) => placeOfRects([charRect(range, node, i)], vertical, size);
     // ページより前にない最初の文字から、画面にある文字を探す (ふつうはその文字)
     for (let i = firstNotBefore(node.length, place); i < node.length; i++) {
-      const rect = charRect(doc, node, i);
+      const rect = charRect(range, node, i);
       if (onScreen(rect, width, height)) return { node: n, index: i };
       if (placeOfRects([rect], vertical, size) === "after") break;
     }
@@ -234,7 +285,7 @@ function firstOnScreenChar(
 
 /** ノードの `first` から `last` のうち、画面にある最後の文字 */
 function lastOnScreenChar(
-  doc: Document,
+  range: Range,
   nodes: readonly Text[],
   first: number,
   last: number,
@@ -245,9 +296,9 @@ function lastOnScreenChar(
 ): { node: number; index: number } | null {
   for (let n = last; n >= first; n--) {
     const node = nodes[n];
-    const place = (i: number) => placeOfRects([charRect(doc, node, i)], vertical, size);
+    const place = (i: number) => placeOfRects([charRect(range, node, i)], vertical, size);
     for (let i = lastNotAfter(node.length, place); i >= 0; i--) {
-      const rect = charRect(doc, node, i);
+      const rect = charRect(range, node, i);
       if (onScreen(rect, width, height)) return { node: n, index: i };
       if (placeOfRects([rect], vertical, size) === "before") break;
     }
@@ -264,11 +315,8 @@ export function pageOfTextOffset(
   try {
     const doc = iframe?.contentDocument;
     if (!doc) return undefined;
-    const nodes = readableTextNodes(doc);
-    const at = locateOffset(
-      nodes.map((node) => node.length),
-      offset
-    );
+    const { nodes, offsets } = readableTextIndex(doc);
+    const at = locateOffsetInIndex(offsets, offset);
     if (!at) return undefined;
     const range = doc.createRange();
     range.setStart(nodes[at.piece], at.offset);
@@ -284,18 +332,22 @@ export function pageOfTextOffset(
  * 要素の間の点は、次の読める文字として数える。
  */
 export function textOffsetAt(doc: Document, container: Node, offset: number): number {
-  const nodes = readableTextNodes(doc);
+  const { nodes, offsets } = readableTextIndex(doc);
+  if (nodes.length === 0) return 0;
   const point = doc.createRange();
   point.setStart(container, offset);
   point.collapse(true);
-  let before = 0;
-  for (const node of nodes) {
-    if (node === container) return before + Math.min(offset, node.length);
-    // ノードはその点か、その後から始まる。点はその文字より前にある
-    if (point.comparePoint(node, 0) >= 0) return before;
-    before += node.length;
+  // nodes は文書順に並んでいるので、点の後ろに現れる最初のノードを二分探索で見つける
+  let lo = 0;
+  let hi = nodes.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (point.comparePoint(nodes[mid], 0) < 0) lo = mid + 1;
+    else hi = mid;
   }
-  return before;
+  if (lo > 0 && nodes[lo - 1] === container) return offsets[lo - 1] + Math.min(offset, nodes[lo - 1].length);
+  if (lo < nodes.length && nodes[lo] === container) return offsets[lo] + Math.min(offset, nodes[lo].length);
+  return offsets[lo];
 }
 
 /** DOM の範囲が覆う読める文字。何も覆わなければ null。 */
@@ -311,10 +363,9 @@ export function textOffsetsOfRange(doc: Document, range: Range): { start: number
  */
 export function rangeOfTextOffsets(doc: Document, start: number, end: number): Range | null {
   if (!(end > start)) return null;
-  const nodes = readableTextNodes(doc);
-  const lengths = nodes.map((node) => node.length);
-  const first = locateOffset(lengths, start);
-  const last = locateOffset(lengths, end - 1);
+  const { nodes, offsets } = readableTextIndex(doc);
+  const first = locateOffsetInIndex(offsets, start);
+  const last = locateOffsetInIndex(offsets, end - 1);
   if (!first || !last) return null;
   const range = doc.createRange();
   range.setStart(nodes[first.piece], first.offset);
@@ -324,9 +375,22 @@ export function rangeOfTextOffsets(doc: Document, start: number, end: number): R
 
 /** `start` から `end` の直前までの読める文字。ルビの読みは除く。 */
 export function readableTextBetween(doc: Document, start: number, end: number): string {
-  return readableTextNodes(doc)
-    .map((node) => node.data)
-    .join("")
-    .slice(start, end);
+  const { nodes, offsets } = readableTextIndex(doc);
+  const total = offsets[nodes.length];
+  const from = Math.max(0, Math.trunc(start < 0 ? total + start : start));
+  const to = Math.min(total, Math.trunc(end < 0 ? total + end : end));
+  if (!(to > from)) return "";
+  const first = locateOffsetInIndex(offsets, from);
+  const last = locateOffsetInIndex(offsets, to - 1);
+  if (!first || !last) return "";
+  if (first.piece === last.piece) {
+    return nodes[first.piece].data.slice(first.offset, last.offset + 1);
+  }
+  let out = nodes[first.piece].data.slice(first.offset);
+  for (let i = first.piece + 1; i < last.piece; i++) {
+    out += nodes[i].data;
+  }
+  out += nodes[last.piece].data.slice(0, last.offset + 1);
+  return out;
 }
 

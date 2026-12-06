@@ -224,4 +224,21 @@ describe("useReadingLog: finishing", () => {
     await result.current.settle();
     expect(recordReading).not.toHaveBeenCalled();
   });
+
+  it("records at most one finish per day even after reopening and jumping from the beginning to the end", async () => {
+    const { result } = renderHook(() => useReadingLog());
+    result.current.openBook(book, { finishes: 1, restarted: false, lastFinishDay: "2026-03-10" });
+    result.current.observe(0, false);
+    result.current.observe(1, true);
+    await result.current.settle();
+    expect(recordReading).not.toHaveBeenCalled();
+
+    // 翌日になって前半から末尾へ着けば新しく 1 回記録する
+    after(24 * 60 * 60 * 1000);
+    result.current.observe(0.1, false);
+    result.current.observe(1, true);
+    await result.current.settle();
+    expect(sent()).toHaveLength(1);
+    expect(sent()[0].finishes).toEqual([expect.objectContaining({ day: "2026-03-11" })]);
+  });
 });

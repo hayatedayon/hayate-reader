@@ -4,7 +4,7 @@
 // 見え方は変えながら見比べて決めるので、設定パネル (SettingsPanel) と違ってページを暗く
 // しない。パネルの外をクリックすれば閉じる (覆いは透明)。
 
-import { useRef, useState } from "react";
+import { memo, useRef, useState } from "react";
 import type { CustomThemeDraft, FontId, PageWidth, SpreadMode, Theme, ThemeSettings } from "../hooks/useTheme";
 import {
   AUTO_THEME,
@@ -82,7 +82,7 @@ interface DisplayPanelProps {
   onDeletePreset: (id: string) => void;
 }
 
-export function DisplayPanel({
+export const DisplayPanel = memo(function DisplayPanel({
   isOpen,
   onClose,
   settings,
@@ -664,4 +664,4 @@ export function DisplayPanel({
       </aside>
     </>
   );
-}
+});

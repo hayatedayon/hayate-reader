@@ -387,12 +387,13 @@ fn read_index_for_update(books: &Path) -> std::io::Result<(Index, bool)> {
 
 fn write_index(books: &Path, index: &mut Index) -> std::io::Result<()> {
     index.version = FORMAT_VERSION;
-    let data = serde_json::to_vec(&*index).map_err(std::io::Error::other)?;
-    shared_file::write_private(&books.join(INDEX_FILE_NAME), &data)
+    shared_file::write_json_compact_within(&books.join(INDEX_FILE_NAME), &*index, u64::MAX)
+        .map_err(shared_file::WriteError::into_io)
 }
 
 /// 書き出す形の本の記録。人が目で読むものではないので詰めて書く。印の多い記録を整形すると 2
 /// 倍近くになる。
+#[cfg(test)]
 fn encode(entry: &BookAnnotations, max_bytes: u64) -> Result<Vec<u8>, SaveError> {
     let data = serde_json::to_vec(entry).map_err(std::io::Error::other)?;
     if data.len() as u64 > max_bytes {
@@ -402,9 +403,12 @@ fn encode(entry: &BookAnnotations, max_bytes: u64) -> Result<Vec<u8>, SaveError>
 }
 
 fn write_book(books: &Path, name: &str, entry: &BookAnnotations) -> Result<(), SaveError> {
-    let data = encode(entry, MAX_FILE_BYTES)?;
-    shared_file::write_private(&books.join(name), &data)?;
-    Ok(())
+    shared_file::write_json_compact_within(&books.join(name), entry, MAX_FILE_BYTES).map_err(
+        |err| match err {
+            shared_file::WriteError::LimitExceeded => SaveError::Full,
+            shared_file::WriteError::Io(err) => SaveError::Io(err),
+        },
+    )
 }
 
 /// 本の印。記録が無ければ None。本のパスか、移動する前のパスで探す。

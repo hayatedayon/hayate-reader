@@ -283,19 +283,26 @@ pub fn convert(lines: &[String]) -> Vec<Piece> {
 
 /// 挿絵や注記の対応を増やしても章の切り方と本文の位置を保つ。章の境界に使う従来の行も持つ。
 pub fn convert_with_images(lines: &[String], images: &mut ImageSource<'_>) -> Vec<Piece> {
-    let mut original: std::collections::HashMap<usize, Paragraph> =
-        convert_inner(lines, None, true)
-            .into_iter()
-            .filter_map(|piece| match piece {
-                Piece::Paragraph(paragraph) => Some((paragraph.source_line, paragraph)),
-                Piece::PageBreak => None,
-            })
-            .collect();
+    // どちらも source_line の昇順で 1 行につき高々 1 つの段落を出すので、
+    // ハッシュ表を作らず先頭から突き合わせる。
+    let mut originals = convert_inner(lines, None, true)
+        .into_iter()
+        .filter_map(|piece| match piece {
+            Piece::Paragraph(paragraph) => Some(paragraph),
+            Piece::PageBreak => None,
+        })
+        .peekable();
     let mut illustrated = convert_inner(lines, Some(images), false);
     for piece in &mut illustrated {
         if let Piece::Paragraph(paragraph) = piece {
-            let original = original
-                .remove(&paragraph.source_line)
+            while originals
+                .peek()
+                .is_some_and(|orig| orig.source_line < paragraph.source_line)
+            {
+                originals.next();
+            }
+            let original = originals
+                .next_if(|orig| orig.source_line == paragraph.source_line)
                 .unwrap_or_else(|| Paragraph {
                     blank: true,
                     omitted: true,
@@ -828,7 +835,7 @@ fn escape(text: &str) -> String {
         .replace('>', "&gt;")
 }
 
-fn attribute(text: &str) -> String {
+pub(super) fn attribute(text: &str) -> String {
     escape(text).replace('"', "&quot;").replace('\'', "&#39;")
 }
 

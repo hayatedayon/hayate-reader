@@ -88,6 +88,29 @@ describe("a heading followed by text that no element wraps", () => {
     });
     expect(fixed).not.toContain(`<h2 ${MARK}>`);
   });
+
+  it("anchors the left page of a fixed spread to its inner right edge and avoids float32 underflow", () => {
+    const fixed = { viewport: { width: 1178, height: 1667 }, scale: 598 / 1178 };
+    const leftHtml = buildChapterHtml(chapter("<html><body><img src='a.png'/></body></html>"), settings, "horizontal", {
+      fixed,
+      side: "left",
+    });
+    expect(leftHtml).toContain("transform-origin: top right;");
+    expect(leftHtml).toContain("right: 0;");
+    expect(leftHtml).not.toContain("transform-origin: top left;");
+
+    const rightHtml = buildChapterHtml(chapter("<html><body><img src='b.png'/></body></html>"), settings, "horizontal", {
+      fixed,
+      side: "right",
+    });
+    expect(rightHtml).toContain("transform-origin: top left;");
+    expect(rightHtml).toContain("left: 0;");
+
+    const scaleMatch = /transform:\s*scale\(([^)]+)\)/.exec(leftHtml);
+    expect(scaleMatch).not.toBeNull();
+    const scale = Number(scaleMatch![1]);
+    expect(Math.fround(scale) * 1178).toBeGreaterThanOrEqual(598);
+  });
 });
 
 const settings: ThemeSettings = {

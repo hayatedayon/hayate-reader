@@ -149,6 +149,8 @@ Turn pages with the arrow keys, <kbd>Space</kbd>, <kbd>PageUp</kbd> and <kbd>Pag
 
 Select text with the mouse to highlight it in one of four colors or copy it. Add notes to highlights and bookmarks, and review them in the sidebar. You can export bookmarks, notes, and highlights together as Markdown. Your annotations stay with the book when you move its file and remain available as you read more books.
 
+Reader records at most one completion per book per day.
+
 ### 📚 Comics (CBZ) too
 
 Comic archives (`.cbz`, pictures in a ZIP) open as well. Pages turn right to left, and a wide window shows them as two-page spreads. A `ComicInfo.xml`, when there is one, gives the title, the author and the binding.
