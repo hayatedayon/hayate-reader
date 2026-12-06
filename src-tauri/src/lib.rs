@@ -189,12 +189,19 @@ fn take_pending_file(pending: State<PendingOpen>) -> Option<PendingFile> {
 // 本を扱うコマンドは作業用のスレッドで動かす (`async`)。付けないとメインスレッドで動き、
 // 画像の多い章をそこで展開すると、終わるまでウィンドウ全体が止まる。
 
+/// WebView の初期化時に新しいクライアント ID を発行して現行ページを確定する。
+/// メインスレッドで同期実行するため、再読み込み前後の順序が逆転しない。
+#[tauri::command]
+fn begin_book_client(state: State<BookStore>) -> CommandResult<u64> {
+    state.begin_client()
+}
+
 /// 本を開き、本の情報を返す (速い。章の中身は返さない)。形式 (EPUB のアーカイブか青空文庫の
 /// テキストか) は `book::OpenBook` が決める。
 #[tauri::command(async)]
 fn open_book(
     path: String,
-    client_id: Option<String>,
+    client_id: Option<u64>,
     request_seq: Option<u64>,
     state: State<BookStore>,
     tokens: State<resources::ResourceTokens>,
@@ -213,10 +220,9 @@ fn open_book(
     // 開いた本・リソース用トークン・検索テキストキャッシュの更新を 1 つのロック内で確定し、
     // 発行した open_id を返す。同じパスに対する古い要求が逆順に完了しても新しい本やトークンを
     // 上書きしないように (client_id, request_seq) を照合する
-    let request = request_seq.map(|seq| ClientRequest {
-        client_id: client_id.as_deref(),
-        seq,
-    });
+    let request = client_id
+        .zip(request_seq)
+        .map(|(client_id, seq)| ClientRequest { client_id, seq });
     book_info.open_id = state.register(path, book, resources, request, &tokens, &texts)?;
 
     Ok(book_info)
@@ -692,16 +698,15 @@ fn get_licenses() -> licenses::Licenses {
 fn close_book(
     path: String,
     open_id: Option<u64>,
-    client_id: Option<String>,
+    client_id: Option<u64>,
     request_seq: Option<u64>,
     state: State<BookStore>,
     tokens: State<resources::ResourceTokens>,
     texts: State<search::ChapterTexts>,
 ) -> CommandResult<()> {
-    let request = request_seq.map(|seq| ClientRequest {
-        client_id: client_id.as_deref(),
-        seq,
-    });
+    let request = client_id
+        .zip(request_seq)
+        .map(|(client_id, seq)| ClientRequest { client_id, seq });
     state.close(&path, open_id, request, &tokens, &texts)?;
     Ok(())
 }
@@ -952,6 +957,7 @@ pub fn run() {
         .manage(PendingOpen::default())
         .manage(closing::CloseGuard::default())
         .invoke_handler(tauri::generate_handler![
+            begin_book_client,
             open_book,
             get_chapter,
             get_chapters_batch,

@@ -86,13 +86,18 @@ export interface Licenses {
 
 // ---- 本 ----
 
+/** WebView 初期化時に Rust 側で現行クライアント ID を確定させる */
+export function beginBookClient(): Promise<number> {
+  return invoke<number>("begin_book_client");
+}
+
 /** 本を開き、書誌と目次を返す (章の中身は返さない)。`(clientId, requestSeq)` で逆順完了の上書きを防ぐ */
-export function openBook(path: string, requestSeq?: number, clientId?: string): Promise<EpubBookInfo> {
+export function openBook(path: string, requestSeq?: number, clientId?: number): Promise<EpubBookInfo> {
   return invoke<EpubBookInfo>("open_book", { path, clientId, requestSeq });
 }
 
 /** 本を閉じて、Rust 側が持っているものを放す。`openId` を渡すとその世代の本だけを閉じる */
-export function closeBook(path: string, openId?: number, requestSeq?: number, clientId?: string): Promise<void> {
+export function closeBook(path: string, openId?: number, requestSeq?: number, clientId?: number): Promise<void> {
   return invoke<void>("close_book", { path, openId, clientId, requestSeq });
 }
 

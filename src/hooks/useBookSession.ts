@@ -6,7 +6,7 @@
 // ref を読む getter の文脈オブジェクトを受け取る。
 
 import { useCallback, useEffect, useRef } from "react";
-import { closeBook, getChapter, openBook, openBookRecords, type BookRecords } from "../api";
+import { beginBookClient, closeBook, getChapter, openBook, openBookRecords, type BookRecords } from "../api";
 import type { Bookmark } from "../reader/annotations";
 import { annotationStart } from "../reader/annotations";
 import { recordedPosition, type StartPosition } from "../reader/chapterPosition";
@@ -72,11 +72,29 @@ export interface BookSessionContext {
   resetPageCounts: (key: string) => void;
 }
 
-/** WebView の読み込みごとに一意な識別子。WebView 再読み込み後に要求番号が 1 から戻っても区別できる */
-const SESSION_CLIENT_ID =
-  typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-    ? crypto.randomUUID()
-    : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+/**
+ * WebView の初期化時に Rust 側で確定させるクライアント ID。
+ * 読み込みごとに単調増加する ID を Rust から受け取るため、WebView 再読み込み後に
+ * 要求番号が 1 から戻っても同じ本を開き直せ、旧ページの遅い初回オープンが現行ページを
+ * 無効化することもない。
+ */
+let clientIdPromise: Promise<number> | null = null;
+let resolvedClientId: number | undefined;
+
+function getClientId(): Promise<number> {
+  if (!clientIdPromise) {
+    clientIdPromise = beginBookClient()
+      .then((id) => {
+        resolvedClientId = id;
+        return id;
+      })
+      .catch((err) => {
+        clientIdPromise = null;
+        throw err;
+      });
+  }
+  return clientIdPromise;
+}
 
 /** Rust 側の `BookStore` と突き合わせる単調増加の要求番号 (再マウントをまたいでも戻らない) */
 let nextSessionSeq = 0;
@@ -108,7 +126,7 @@ export function useBookSession(ctxRef: React.RefObject<BookSessionContext>) {
        */
       const abandon = () => {
         if (!openedId) return;
-        closeBook(path, openedId, undefined, SESSION_CLIENT_ID).catch(() => {
+        closeBook(path, openedId, undefined, resolvedClientId).catch(() => {
           // 閉じるときのエラーは無視する
         });
       };
@@ -116,6 +134,9 @@ export function useBookSession(ctxRef: React.RefObject<BookSessionContext>) {
       ctx.setChapterError(null);
 
       try {
+        const clientId = resolvedClientId ?? (await getClientId());
+        if (superseded()) return;
+
         // 前の本の位置を書き出してから、前の本を閉じる
         ctx.reading.closeBook();
         ctx.readingLog.closeBook();
@@ -124,7 +145,7 @@ export function useBookSession(ctxRef: React.RefObject<BookSessionContext>) {
         const previousOpenId = ctx.book.bookInfo?.open_id;
         if (previousPath && previousPath !== path && previousOpenId) {
           try {
-            await closeBook(previousPath, previousOpenId, undefined, SESSION_CLIENT_ID);
+            await closeBook(previousPath, previousOpenId, undefined, clientId);
           } catch {
             // 閉じるときのエラーは無視する
           }
@@ -141,7 +162,7 @@ export function useBookSession(ctxRef: React.RefObject<BookSessionContext>) {
         ctx.setIframes([]);
 
         // 書誌と目次だけ。章はたどり着いたときに取る
-        const bookInfo = await openBook(path, seq, SESSION_CLIENT_ID);
+        const bookInfo = await openBook(path, seq, clientId);
         openedId = bookInfo.open_id;
         if (superseded()) return abandon();
 
@@ -262,7 +283,8 @@ export function useBookSession(ctxRef: React.RefObject<BookSessionContext>) {
       const openId = ctx.book.bookInfo?.open_id;
       if (path && openId) {
         try {
-          await closeBook(path, openId, seq, SESSION_CLIENT_ID);
+          const clientId = resolvedClientId ?? (await getClientId());
+          await closeBook(path, openId, seq, clientId);
         } catch {
           // 無視する
         }
@@ -283,6 +305,8 @@ export function useBookSession(ctxRef: React.RefObject<BookSessionContext>) {
   );
 
   useEffect(() => {
+    // WebView の初期化時点で現行クライアント ID を Rust 側に確定させておく
+    void getClientId().catch(() => {});
     return () => {
       void cleanup();
     };

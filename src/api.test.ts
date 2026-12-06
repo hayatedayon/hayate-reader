@@ -49,6 +49,7 @@ const snake = (key: string) => key.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}
 function callEveryFunction() {
   calls.length = 0;
   const book = { path: "/b.epub", identifier: "id", fingerprint: "fp" };
+  void api.beginBookClient();
   void api.openBook("/b.epub");
   void api.closeBook("/b.epub");
   void api.getChapter("/b.epub", 0);

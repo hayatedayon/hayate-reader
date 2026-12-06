@@ -6,15 +6,17 @@ import type { BookSessionContext } from "./useBookSession";
 import type { ChapterContent, EpubBookInfo } from "../types/epub";
 
 const api = {
-  openBook: vi.fn<(path: string, requestSeq?: number, clientId?: string) => Promise<EpubBookInfo>>(),
-  closeBook: vi.fn<(path: string, openId?: number, requestSeq?: number, clientId?: string) => Promise<void>>(),
+  beginBookClient: vi.fn<() => Promise<number>>(),
+  openBook: vi.fn<(path: string, requestSeq?: number, clientId?: number) => Promise<EpubBookInfo>>(),
+  closeBook: vi.fn<(path: string, openId?: number, requestSeq?: number, clientId?: number) => Promise<void>>(),
   getChapter: vi.fn<(path: string, index: number) => Promise<ChapterContent>>(),
   openBookRecords: vi.fn(),
 };
 
 vi.mock("../api", () => ({
-  openBook: (path: string, requestSeq?: number, clientId?: string) => api.openBook(path, requestSeq, clientId),
-  closeBook: (path: string, openId?: number, requestSeq?: number, clientId?: string) =>
+  beginBookClient: () => api.beginBookClient(),
+  openBook: (path: string, requestSeq?: number, clientId?: number) => api.openBook(path, requestSeq, clientId),
+  closeBook: (path: string, openId?: number, requestSeq?: number, clientId?: number) =>
     api.closeBook(path, openId, requestSeq, clientId),
   getChapter: (path: string, index: number) => api.getChapter(path, index),
   openBookRecords: (opened: unknown) => api.openBookRecords(opened),
@@ -120,6 +122,7 @@ function makeContext(initialPath: string): {
 
 beforeEach(() => {
   for (const fn of Object.values(api)) fn.mockReset();
+  api.beginBookClient.mockResolvedValue(1);
   api.closeBook.mockResolvedValue();
   api.openBook.mockImplementation(async (path) => makeBookInfo(path));
   api.getChapter.mockResolvedValue({
@@ -143,6 +146,7 @@ describe("useBookSession", () => {
     );
     const { ctxRef, setBook } = makeContext("/old.epub");
     const { result } = renderHook(() => useBookSession(ctxRef));
+    await act(async () => {});
 
     const seqBeforeClose = result.current.getSessionSeq();
     let cleanupDone!: Promise<boolean>;
@@ -199,7 +203,7 @@ describe("useBookSession", () => {
       closed = await result.current.cleanup(seq);
     });
     expect(closed).toBe(true);
-    expect(api.closeBook).toHaveBeenCalledWith("/old.epub", 1, expect.any(Number), expect.any(String));
+    expect(api.closeBook).toHaveBeenCalledWith("/old.epub", 1, expect.any(Number), 1);
     expect(ctxRef.current.book).toEqual(initialBookState);
   });
 
@@ -214,13 +218,14 @@ describe("useBookSession", () => {
     api.openBook.mockResolvedValueOnce(makeBookInfo("/same.epub", 2));
     const { ctxRef } = makeContext("/same.epub");
     const { result } = renderHook(() => useBookSession(ctxRef));
+    await act(async () => {});
 
     const seqBeforeClose = result.current.getSessionSeq();
     let cleanupDone!: Promise<boolean>;
     await act(async () => {
       cleanupDone = result.current.cleanup(seqBeforeClose);
     });
-    expect(api.closeBook).toHaveBeenCalledWith("/same.epub", 1, expect.any(Number), expect.any(String));
+    expect(api.closeBook).toHaveBeenCalledWith("/same.epub", 1, expect.any(Number), 1);
 
     await act(async () => {
       await result.current.loadBook("/same.epub");
@@ -249,6 +254,7 @@ describe("useBookSession", () => {
 
     const { ctxRef } = makeContext("");
     const { result } = renderHook(() => useBookSession(ctxRef));
+    await act(async () => {});
 
     let firstLoad!: Promise<void>;
     await act(async () => {
@@ -262,8 +268,8 @@ describe("useBookSession", () => {
     expect(typeof firstSeq).toBe("number");
     expect(typeof secondSeq).toBe("number");
     expect(secondSeq!).toBeGreaterThan(firstSeq!);
-    expect(typeof firstClientId).toBe("string");
-    expect(firstClientId).toBe(secondClientId);
+    expect(firstClientId).toBe(1);
+    expect(secondClientId).toBe(1);
     expect(ctxRef.current.book.bookInfo?.open_id).toBe(2);
 
     api.closeBook.mockClear();
