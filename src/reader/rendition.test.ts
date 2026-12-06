@@ -90,6 +90,12 @@ describe("getFixedSpreadRange", () => {
     expect(getFixedSpreadRange(spine, 1, "ltr", allFixed)).toEqual({ start: 1, count: 1 });
   });
 
+  it("flips declared page-spread sides when the user reverses page direction", () => {
+    const spine = spineOf([], ["page-spread-right"], ["rendition:page-spread-left"]);
+    expect(getFixedSpreadRange(spine, 1, "ltr", allFixed, false, true)).toEqual({ start: 1, count: 2 });
+    expect(getFixedSpreadRange(spine, 2, "ltr", allFixed, false, true)).toEqual({ start: 1, count: 2 });
+  });
+
   it("never pairs a centered page or a reflowable neighbour", () => {
     const spine = spineOf(["page-spread-center"], [], []);
     expect(getFixedSpreadRange(spine, 0, "ltr", allFixed)).toEqual({ start: 0, count: 1 });

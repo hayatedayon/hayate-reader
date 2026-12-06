@@ -7,12 +7,14 @@
 // 読んでいる間は、ポインタを動かすまでボタンを隠す (`idle`。hooks/useChromeIdle.ts)。
 // ツールバーの帯は残すので、本文の場所は変わらずページの区切りも動かない。
 
-import { memo } from "react";
+import { memo, useRef } from "react";
+import type { MouseEvent } from "react";
 import { useI18n } from "../i18n/useI18n";
 
 interface ToolbarProps {
   title: string;
   author: string;
+  onCloseBook?: () => void;
   onOpenFile: () => void;
   onToggleToc: () => void;
   onOpenSearch: () => void;
@@ -43,6 +45,7 @@ interface ToolbarProps {
 export const Toolbar = memo(function Toolbar({
   title,
   author,
+  onCloseBook,
   onOpenFile,
   onToggleToc,
   onOpenSearch,
@@ -67,14 +70,49 @@ export const Toolbar = memo(function Toolbar({
   const fullscreenLabel = isFullscreen ? m.toolbar.exitFullscreen : m.toolbar.enterFullscreen;
   const bookmarkLabel = isBookmarked ? m.toolbar.removeBookmark : m.toolbar.addBookmark;
   const noteLabel = hasNote ? m.toolbar.editNote : m.toolbar.note;
+  // ウィンドウの全画面化でレイアウトが動いただけの合成 mousemove ではホバーを復活させない
+  const lastPointerRef = useRef<{ screenX: number; screenY: number; clientX: number; clientY: number } | null>(null);
+  const pointerMoved = (e: MouseEvent<HTMLElement>) => {
+    const prev = lastPointerRef.current;
+    const next = { screenX: e.screenX, screenY: e.screenY, clientX: e.clientX, clientY: e.clientY };
+    lastPointerRef.current = next;
+    if (!prev) return true;
+    const hasScreen = prev.screenX !== 0 || prev.screenY !== 0 || next.screenX !== 0 || next.screenY !== 0;
+    return hasScreen
+      ? prev.screenX !== next.screenX || prev.screenY !== next.screenY
+      : prev.clientX !== next.clientX || prev.clientY !== next.clientY;
+  };
 
   return (
     <header
       className={`toolbar${idle ? " idle" : ""}${hasBook ? "" : " no-book"}`}
-      onMouseEnter={() => onHoverChange(true)}
-      onMouseLeave={() => onHoverChange(false)}
+      onMouseEnter={(e) => {
+        lastPointerRef.current = { screenX: e.screenX, screenY: e.screenY, clientX: e.clientX, clientY: e.clientY };
+        onHoverChange(true);
+      }}
+      onMouseMove={(e) => {
+        if (pointerMoved(e)) onHoverChange(true);
+      }}
+      onMouseLeave={() => {
+        lastPointerRef.current = null;
+        onHoverChange(false);
+      }}
     >
       <div className="toolbar-left">
+        {/* 本を開いているとき、最初の画面 (最近読んだ本) へ戻る */}
+        {hasBook && onCloseBook && (
+          <button
+            className="toolbar-button icon-only"
+            onClick={onCloseBook}
+            title={m.toolbar.closeBook}
+            aria-label={m.toolbar.closeBook}
+          >
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M3 10.5L12 3l9 7.5" />
+              <path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5" />
+            </svg>
+          </button>
+        )}
         {/* 本の無い最初の画面では、画面の真ん中の「ファイルを開く」が同じことをする */}
         {hasBook && (
           <button
@@ -195,7 +233,12 @@ export const Toolbar = memo(function Toolbar({
 
         <button
           className="toolbar-button icon-only"
-          onClick={onToggleFullscreen}
+          onClick={(e) => {
+            // マウスで押した直後にフォーカスがボタンへ残ると、全画面のツールバーが
+            // :focus-visible / :focus-within で隠れず、次の Space でも全画面を解除してしまう
+            if (e.detail > 0) e.currentTarget.blur();
+            onToggleFullscreen();
+          }}
           title={`${fullscreenLabel} (F11)`}
           aria-label={fullscreenLabel}
           aria-keyshortcuts="F11"

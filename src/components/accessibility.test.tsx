@@ -63,6 +63,50 @@ describe("the position slider", () => {
     const input = slider("ltr", { isPageCountComplete: false });
     expect(input.getAttribute("aria-valuetext")).toBe("Page 3 of ~19, 16%");
   });
+
+  it("jumps directly to a typed page number and cancels on Escape without bubbling", () => {
+    const onSeek = vi.fn();
+    const { container } = renderComponent(
+      <PositionSlider
+        isVisible
+        onKeepVisible={() => {}}
+        onLeave={() => {}}
+        currentPage={2}
+        totalPages={19}
+        isPageCountComplete
+        pageDirection="ltr"
+        onSeek={onSeek}
+        pace={pace}
+      />,
+      "en",
+    );
+    const jumpButton = container.querySelector<HTMLButtonElement>(".position-jump-button")!;
+    act(() => void jumpButton.click());
+    const input = container.querySelector<HTMLInputElement>(".page-jump-input")!;
+    expect(input.value).toBe("3");
+    act(() => {
+      input.value = "１２";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => {
+      container.querySelector<HTMLFormElement>(".page-jump-form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(onSeek).toHaveBeenCalledWith(11);
+    expect(container.querySelector(".page-jump-input")).toBeNull();
+
+    // Escape cancels editing without letting window Escape listeners fire
+    const windowEsc = vi.fn();
+    window.addEventListener("keydown", windowEsc);
+    try {
+      act(() => void container.querySelector<HTMLButtonElement>(".position-jump-button")!.click());
+      const input2 = container.querySelector<HTMLInputElement>(".page-jump-input")!;
+      key(input2, "Escape");
+      expect(container.querySelector(".page-jump-input")).toBeNull();
+      expect(windowEsc).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener("keydown", windowEsc);
+    }
+  });
 });
 
 describe("the toolbar", () => {
@@ -115,6 +159,58 @@ describe("the toolbar", () => {
     expect(byName(container, "Settings").getAttribute("aria-expanded")).toBe("true");
     expect(byName(container, "Settings").getAttribute("aria-controls")).toBe("settings-panel");
   });
+
+  it("blurs the fullscreen button on pointer click but keeps focus on keyboard activation", () => {
+    const onToggleFullscreen = vi.fn();
+    const container = toolbar({ onToggleFullscreen });
+    const button = byName(container, "Fullscreen");
+
+    button.focus();
+    act(() => {
+      button.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+    });
+    expect(onToggleFullscreen).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).not.toBe(button);
+
+    button.focus();
+    act(() => {
+      button.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0 }));
+    });
+    expect(onToggleFullscreen).toHaveBeenCalledTimes(2);
+    expect(document.activeElement).toBe(button);
+  });
+
+  it("ignores synthetic mousemove at the same screen coordinates and re-arms hover when the pointer moves", () => {
+    const onHoverChange = vi.fn();
+    const container = toolbar({ onHoverChange });
+    const header = container.querySelector("header")!;
+
+    act(() => {
+      header.dispatchEvent(new MouseEvent("mouseenter", { screenX: 1000, screenY: 40, clientX: 900, clientY: 20 }));
+    });
+    expect(onHoverChange).toHaveBeenLastCalledWith(true);
+    onHoverChange.mockClear();
+
+    // ウィンドウの全画面化で clientY だけ変わった合成 mousemove は無視する
+    act(() => {
+      header.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, screenX: 1000, screenY: 40, clientX: 1000, clientY: 40 }));
+    });
+    expect(onHoverChange).not.toHaveBeenCalled();
+
+    // 実際にポインタを動かしたときはホバーを戻す
+    act(() => {
+      header.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, screenX: 1004, screenY: 40, clientX: 1004, clientY: 40 }));
+    });
+    expect(onHoverChange).toHaveBeenCalledWith(true);
+  });
+
+  it("shows a button to return to recent books when a book is open", () => {
+    const onCloseBook = vi.fn();
+    const container = toolbar({ onCloseBook });
+    const home = byName(container, "Back to recent books");
+    act(() => void home.click());
+    expect(onCloseBook).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("the sidebar's tabs", () => {
@@ -158,6 +254,63 @@ describe("the sidebar's tabs", () => {
     expect(tabs.every((t) => t.getAttribute("aria-controls") === panel.id)).toBe(true);
     expect(panel.getAttribute("aria-labelledby")).toBe(tabs[1].id);
     expect(container.querySelector('[role="tablist"]')!.getAttribute("aria-label")).toBe("Contents and bookmarks");
+  });
+
+  it("steps through search matches with Enter, Shift+Enter, F3 and step buttons", () => {
+    const onStepSearchHit = vi.fn();
+    const onSearch = vi.fn();
+    const hits = [
+      { chapterIndex: 0, occurrence: 0, before: "a ", matched: "cat", after: " b" },
+      { chapterIndex: 0, occurrence: 1, before: "c ", matched: "cat", after: " d" },
+    ];
+    const searchWithHits = { query: "cat", status: "done", results: { hits, truncated: false }, error: null } as unknown as BookSearch;
+    const { container } = renderComponent(
+      <Sidebar
+        isOpen
+        onClose={() => {}}
+        tab="search"
+        onTabChange={() => {}}
+        focusSearch={0}
+        toc={[]}
+        spine={[]}
+        currentChapterIndex={0}
+        onNavigate={() => {}}
+        bookmarks={[]}
+        onNavigateBookmark={() => {}}
+        onRemoveBookmark={() => {}}
+        onEditNote={() => {}}
+        highlights={[]}
+        onNavigateHighlight={() => {}}
+        onRemoveHighlight={() => {}}
+        onEditHighlightNote={() => {}}
+        onExport={() => {}}
+        search={searchWithHits}
+        searchRequest={null}
+        onSearch={onSearch}
+        onNavigateSearchHit={() => {}}
+        activeSearchHitIndex={1}
+        onStepSearchHit={onStepSearchHit}
+      />,
+      "en",
+    );
+    const hitButtons = [...container.querySelectorAll<HTMLButtonElement>(".search-hit")];
+    expect(hitButtons[1].classList.contains("active")).toBe(true);
+    expect(hitButtons[1].getAttribute("aria-current")).toBe("true");
+    expect(container.querySelector(".search-summary")!.textContent).toBe("2 / 2");
+
+    const input = container.querySelector<HTMLInputElement>(".search-input")!;
+    key(input, "F3");
+    expect(onStepSearchHit).toHaveBeenLastCalledWith(1);
+    key(input, "F3", { shiftKey: true });
+    expect(onStepSearchHit).toHaveBeenLastCalledWith(-1);
+    key(input, "Enter", { shiftKey: true });
+    expect(onStepSearchHit).toHaveBeenLastCalledWith(-1);
+
+    act(() => {
+      container.querySelector<HTMLFormElement>(".search-form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(onStepSearchHit).toHaveBeenLastCalledWith(1);
+    expect(onSearch).not.toHaveBeenCalled();
   });
 
   it("lets only the selected tab take Tab, and moves between tabs with the arrow keys", () => {

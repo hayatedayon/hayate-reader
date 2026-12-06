@@ -45,11 +45,19 @@ export interface ReaderNavigation {
   openHelp: () => void;
   /** 本文を縦書きと横書きの間で切り替える (v) */
   toggleWritingMode: () => void;
-  /** 画像の ZIP・CBZ のページ送りの方向を切り替える (d) */
+  /** 1 ページ表示と見開き表示を切り替える (p) */
+  toggleSpreadMode: () => void;
+  /** コミック・固定レイアウトのページ送りの方向を切り替える (d) */
   togglePageDirection: () => void;
   toggleFixedSpreadShift: () => void;
   /** コミック・固定レイアウトの表示を、窓に収める・幅に合わせる・縦に続けるで順に替える (w) */
   toggleFixedView: () => void;
+  /** ページ番号を直接入力して移動する (Ctrl+G) */
+  openPageJump?: () => void;
+  /** 本文の検索の次の一致へ移る (n・F3)。一致があれば true */
+  nextSearchHit?: () => boolean;
+  /** 本文の検索の前の一致へ移る (N・Shift+F3)。一致があれば true */
+  prevSearchHit?: () => boolean;
   /**
    * コミック・固定レイアウトの拡大 (+・-・0)。拡大の操作として使ったら true (hooks/usePageZoom.ts)。
    * 固定レイアウトの本でなければ false を返す
@@ -155,11 +163,14 @@ export type KeyAction =
   | "bookmark"
   | "note"
   | "writingMode"
+  | "spreadMode"
   | "pageDirection"
   | "fixedSpreadShift"
   | "fixedView"
   | "back"
   | "search"
+  | "nextSearchHit"
+  | "prevSearchHit"
   | "help";
 
 /** 通すとブラウザがスクロールに使うキー */
@@ -202,12 +213,20 @@ export function keyAction(key: string, shiftKey: boolean, pageDirection: PageDir
       return "note";
     case "v":
       return "writingMode";
+    case "p":
+      return "spreadMode";
     case "d":
       return "pageDirection";
     case "s":
       return "fixedSpreadShift";
     case "w":
       return "fixedView";
+    case "n":
+      return shiftKey ? "prevSearchHit" : "nextSearchHit";
+    case "N":
+      return "prevSearchHit";
+    case "F3":
+      return shiftKey ? "prevSearchHit" : "nextSearchHit";
     case "?":
       return "help";
     case "Backspace":
@@ -245,7 +264,8 @@ export function useKeyboardNavigation(
       const { enabled, pageDirection, totalPages, nav } = latest.current;
       if (!enabled) return;
       const { goToNext, goToPrev, goToPage, toggleBookmark, goBack, openSearch, openNote, openHelp,
-        toggleWritingMode, togglePageDirection, toggleFixedSpreadShift, toggleFixedView, zoom, panStep } = nav;
+        toggleWritingMode, toggleSpreadMode, togglePageDirection, toggleFixedSpreadShift, toggleFixedView,
+        openPageJump, nextSearchHit, prevSearchHit, zoom, panStep } = nav;
       // 設定パネルのスライダーとメニューは自分のキーを持つ。位置スライダーは
       // ドラッグした後もフォーカスを持つので、通しておき、下で自分の矢印キーの刻みを止めて
       // ページの移動に使う。
@@ -256,6 +276,12 @@ export function useKeyboardNavigation(
       if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "f") {
         e.preventDefault();
         openSearch();
+        return;
+      }
+      // Ctrl+G (Cmd+G) でページ番号を指定して移動する
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "g" && openPageJump) {
+        e.preventDefault();
+        openPageJump();
         return;
       }
       if (e.ctrlKey || e.altKey || e.metaKey) return;
@@ -309,6 +335,9 @@ export function useKeyboardNavigation(
         case "writingMode":
           toggleWritingMode();
           break;
+        case "spreadMode":
+          if (!e.repeat) toggleSpreadMode();
+          break;
         case "pageDirection":
           if (!e.repeat) togglePageDirection();
           break;
@@ -317,6 +346,12 @@ export function useKeyboardNavigation(
           break;
         case "fixedView":
           if (!e.repeat) toggleFixedView();
+          break;
+        case "nextSearchHit":
+          if (nextSearchHit?.() || e.key === "F3") e.preventDefault();
+          break;
+        case "prevSearchHit":
+          if (prevSearchHit?.() || e.key === "F3") e.preventDefault();
           break;
         case "help":
           openHelp();

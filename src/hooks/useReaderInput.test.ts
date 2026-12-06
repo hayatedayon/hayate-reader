@@ -49,6 +49,16 @@ describe("keyAction", () => {
     expect(keyAction("s", false, "ltr")).toBe("fixedSpreadShift");
   });
 
+  it("toggles spread mode with p and steps through search matches with n/N and F3", () => {
+    expect(keyAction("p", false, "rtl")).toBe("spreadMode");
+    expect(keyAction("p", false, "ltr")).toBe("spreadMode");
+    expect(keyAction("n", false, "ltr")).toBe("nextSearchHit");
+    expect(keyAction("n", true, "ltr")).toBe("prevSearchHit");
+    expect(keyAction("N", true, "ltr")).toBe("prevSearchHit");
+    expect(keyAction("F3", false, "ltr")).toBe("nextSearchHit");
+    expect(keyAction("F3", true, "ltr")).toBe("prevSearchHit");
+  });
+
   it("ignores other keys", () => {
     expect(keyAction("x", false, "ltr")).toBeNull();
     expect(keyAction("Enter", false, "ltr")).toBeNull();

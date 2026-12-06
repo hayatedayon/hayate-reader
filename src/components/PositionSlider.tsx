@@ -7,6 +7,7 @@
 // 右綴じの本ではスライダーは逆に進む。軌道を反転し、両端の表示を入れ替え、塗りを
 // 右から伸ばす。ページと同じように、綴じの側へドラッグすると先へ進む。
 
+import { useEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n/useI18n";
 import type { PageDirection } from "../reader/types";
 import type { PaceEstimate } from "../hooks/useReadingPace";
@@ -26,6 +27,8 @@ interface PositionSliderProps {
   onSeek: (page: number) => void;
   /** 残りの量。ページと時間で (hooks/useReadingPace.ts を参照) */
   pace: PaceEstimate;
+  /** 増えるたびにページ番号の直接入力欄を開いてフォーカスする (Ctrl+G) */
+  jumpRequest?: number;
 }
 
 export function PositionSlider({
@@ -38,8 +41,51 @@ export function PositionSlider({
   pageDirection,
   onSeek,
   pace,
+  jumpRequest = 0,
 }: PositionSliderProps) {
   const { m } = useI18n();
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+  const inputRef = useRef<HTMLInputElement>(null);
+  const handledJumpRef = useRef(jumpRequest);
+
+  useEffect(() => {
+    if (jumpRequest > 0 && jumpRequest !== handledJumpRef.current) {
+      handledJumpRef.current = jumpRequest;
+      setDraft(String(currentPage + 1));
+      setEditing(true);
+    }
+  }, [jumpRequest, currentPage]);
+
+  useEffect(() => {
+    if (editing) {
+      inputRef.current?.focus();
+      inputRef.current?.select();
+    }
+  }, [editing]);
+
+  const startJump = () => {
+    onKeepVisible();
+    setDraft(String(currentPage + 1));
+    setEditing(true);
+  };
+
+  const commitJump = () => {
+    const normalized = draft.trim().replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0));
+    if (/^\d+$/.test(normalized)) {
+      const page = Number.parseInt(normalized, 10);
+      const clamped = Math.min(Math.max(page, 1), Math.max(totalPages, 1));
+      onSeek(clamped - 1);
+    }
+    setEditing(false);
+    onLeave();
+  };
+
+  const cancelJump = () => {
+    setEditing(false);
+    onLeave();
+  };
+
   const duration = (minutes: number) => {
     const { hours, minutes: rest } = splitMinutes(minutes);
     return m.position.duration(hours, rest);
@@ -50,7 +96,44 @@ export function PositionSlider({
   const progressPercent = (currentPage / Math.max(lastPage, 1)) * 100;
 
   // 読んでいるページの番号と、本のページの数。すべての章を測り終えるまで、合計はおよその値。
-  const currentLabel = <span className="position-label">{currentPage + 1}</span>;
+  const currentLabel = editing ? (
+    <form
+      className="page-jump-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        commitJump();
+      }}
+    >
+      <input
+        ref={inputRef}
+        type="text"
+        inputMode="numeric"
+        className="page-jump-input"
+        value={draft}
+        aria-label={m.position.jumpInput}
+        onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+            cancelJump();
+          }
+        }}
+        onBlur={() => setEditing(false)}
+      />
+    </form>
+  ) : (
+    <button
+      type="button"
+      className="position-label position-jump-button"
+      onClick={startJump}
+      title={m.position.jumpButton(currentPage + 1)}
+      aria-label={m.position.jumpButton(currentPage + 1)}
+      aria-keyshortcuts="Control+G"
+    >
+      {currentPage + 1}
+    </button>
+  );
   const totalLabel = (
     <span className="position-label">
       {isPageCountComplete ? totalPages : m.position.approximatePages(totalPages)}
@@ -88,9 +171,11 @@ export function PositionSlider({
       {/* 画面の下の、スライダーを出す見えない領域 */}
       <div className="slider-trigger-area" onMouseEnter={onKeepVisible} />
       <div
-        className={`position-slider-container ${isVisible ? "visible" : ""} ${isRtl ? "rtl" : ""}`}
+        className={`position-slider-container ${isVisible ? "visible" : ""}${editing ? " editing" : ""} ${isRtl ? "rtl" : ""}`}
         onMouseEnter={onKeepVisible}
-        onMouseLeave={onLeave}
+        onMouseLeave={() => {
+          if (!editing) onLeave();
+        }}
       >
         <div className="position-pace" title={pace.learnt ? undefined : m.position.estimateHint}>
           <span>

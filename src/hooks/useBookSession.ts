@@ -6,7 +6,7 @@
 // ref を読む getter の文脈オブジェクトを受け取る。
 
 import { useCallback, useEffect, useRef } from "react";
-import { closeBook, getChapter, openBook, openBookRecords, type BookRecords } from "../api";
+import { beginBookClient, closeBook, getChapter, openBook, openBookRecords, type BookRecords } from "../api";
 import type { Bookmark } from "../reader/annotations";
 import { annotationStart } from "../reader/annotations";
 import { recordedPosition, type StartPosition } from "../reader/chapterPosition";
@@ -72,6 +72,33 @@ export interface BookSessionContext {
   resetPageCounts: (key: string) => void;
 }
 
+/**
+ * WebView の初期化時に Rust 側で確定させるクライアント ID。
+ * 読み込みごとに単調増加する ID を Rust から受け取るため、WebView 再読み込み後に
+ * 要求番号が 1 から戻っても同じ本を開き直せ、旧ページの遅い初回オープンが現行ページを
+ * 無効化することもない。
+ */
+let clientIdPromise: Promise<number> | null = null;
+let resolvedClientId: number | undefined;
+
+function getClientId(): Promise<number> {
+  if (!clientIdPromise) {
+    clientIdPromise = beginBookClient()
+      .then((id) => {
+        resolvedClientId = id;
+        return id;
+      })
+      .catch((err) => {
+        clientIdPromise = null;
+        throw err;
+      });
+  }
+  return clientIdPromise;
+}
+
+/** Rust 側の `BookStore` と突き合わせる単調増加の要求番号 (再マウントをまたいでも戻らない) */
+let nextSessionSeq = 0;
+
 export function useBookSession(ctxRef: React.RefObject<BookSessionContext>) {
   /**
    * 本を開くたび (と閉じるとき) に増やす。開いている途中に別の本を開いた・閉じたら、前の
@@ -80,8 +107,6 @@ export function useBookSession(ctxRef: React.RefObject<BookSessionContext>) {
    * 記録として保存される。
    */
   const loadSeqRef = useRef(0);
-  /** 開いている途中の本 (無ければ null)。やめた開き方が、後から開いた同じ本を閉じないため */
-  const loadingPathRef = useRef<string | null>(null);
 
   /**
    * 本を前回読んだところで開く。Hayate Library が頼んだときは `bookmarkId` のしおりの位置で
@@ -90,15 +115,18 @@ export function useBookSession(ctxRef: React.RefObject<BookSessionContext>) {
   const loadBook = useCallback(
     async (path: string, options: { bookmarkId?: string } = {}) => {
       const ctx = ctxRef.current;
-      const seq = ++loadSeqRef.current;
-      loadingPathRef.current = path;
+      const seq = ++nextSessionSeq;
+      loadSeqRef.current = seq;
       const superseded = () => seq !== loadSeqRef.current;
+      let openedId: number | undefined;
       /**
-       * やめた開き方が Rust 側で開いた本を閉じる。後から開いている・もう開いた同じ本は閉じない
+       * やめた開き方が Rust 側へ登録した本だけを閉じる。オープン失敗時 (`undefined`) や
+       * Rust 側で古い要求として登録されなかった場合 (`0`) は何も送らず、別の要求が開き直した
+       * 同じパスの本を誤って閉じないようにする
        */
       const abandon = () => {
-        if (loadingPathRef.current === path || ctx.book.bookPath === path) return;
-        closeBook(path).catch(() => {
+        if (!openedId) return;
+        closeBook(path, openedId, undefined, resolvedClientId).catch(() => {
           // 閉じるときのエラーは無視する
         });
       };
@@ -106,14 +134,18 @@ export function useBookSession(ctxRef: React.RefObject<BookSessionContext>) {
       ctx.setChapterError(null);
 
       try {
+        const clientId = resolvedClientId ?? (await getClientId());
+        if (superseded()) return;
+
         // 前の本の位置を書き出してから、前の本を閉じる
         ctx.reading.closeBook();
         ctx.readingLog.closeBook();
         ctx.annotations.close();
         const previousPath = ctx.book.bookPath;
-        if (previousPath && previousPath !== path) {
+        const previousOpenId = ctx.book.bookInfo?.open_id;
+        if (previousPath && previousPath !== path && previousOpenId) {
           try {
-            await closeBook(previousPath);
+            await closeBook(previousPath, previousOpenId, undefined, clientId);
           } catch {
             // 閉じるときのエラーは無視する
           }
@@ -130,13 +162,14 @@ export function useBookSession(ctxRef: React.RefObject<BookSessionContext>) {
         ctx.setIframes([]);
 
         // 書誌と目次だけ。章はたどり着いたときに取る
-        const bookInfo = await openBook(path);
+        const bookInfo = await openBook(path, seq, clientId);
+        openedId = bookInfo.open_id;
         if (superseded()) return abandon();
 
         const { layout, spread, viewport_width: viewportWidth, viewport_height: viewportHeight } = bookInfo.metadata;
         const shiftAvailable = canShiftFixedSpread(bookInfo.spine, layout);
         const viewChoosable = canChooseFixedView(bookInfo.spine, layout);
-        const canChangePageDirection = layout === "PrePaginated" && /\.(?:cbz|zip)$/i.test(path);
+        const canChangePageDirection = layout === "PrePaginated";
         // 本が書いていなければ空のまま。画面が、表示している言語で「無題」にあたる言葉を
         // 出す
         const { title, author } = bookInfo.metadata;
@@ -204,7 +237,6 @@ export function useBookSession(ctxRef: React.RefObject<BookSessionContext>) {
           viewportWidth,
           viewportHeight,
         });
-        loadingPathRef.current = null;
 
         ctx.setPosition({ chapterIndex: 0, page: 0, totalPages: 1, settled: true });
         ctx.setNavState({ ...initialNavState, currentChapter: firstChapter });
@@ -214,56 +246,72 @@ export function useBookSession(ctxRef: React.RefObject<BookSessionContext>) {
         await ctx.showLocation(start?.chapterIndex ?? 0, start ? recordedPosition(start) : 0, true);
       } catch (err) {
         if (superseded()) return abandon();
-        loadingPathRef.current = null;
         ctx.setLoadingState({ isLoading: false, error: toReaderError(err) });
       }
     },
     [ctxRef]
   );
 
-  const cleanup = useCallback(async () => {
-    const ctx = ctxRef.current;
-    // 待っている描画と移動、開いている途中の本を無効にする
-    ctx.invalidateLocation();
-    loadSeqRef.current += 1;
-    loadingPathRef.current = null;
-    ctx.reading.closeBook();
-    ctx.readingLog.closeBook();
-    ctx.annotations.close();
-    ctx.clearBookmarks();
-    ctx.clearHighlights();
-    ctx.resetHistory();
+  const getSessionSeq = useCallback(() => loadSeqRef.current, []);
 
-    ctx.resetViews();
-    ctx.resetPageZoom();
-    ctx.resetScroll();
-    ctx.iframes.forEach(cleanupIframe);
-    ctx.setIframes([]);
-    ctx.resetLoader();
-    ctx.resetPageCounts("");
-
-    const path = ctx.book.bookPath;
-    if (path) {
-      try {
-        await closeBook(path);
-      } catch {
-        // 無視する
+  const cleanup = useCallback(
+    async (expectedSeq?: number): Promise<boolean> => {
+      if (expectedSeq !== undefined && expectedSeq !== loadSeqRef.current) {
+        return false;
       }
-    }
+      const ctx = ctxRef.current;
+      // 待っている描画と移動、開いている途中の本を無効にする
+      ctx.invalidateLocation();
+      const seq = ++nextSessionSeq;
+      loadSeqRef.current = seq;
+      ctx.reading.closeBook();
+      ctx.readingLog.closeBook();
+      ctx.annotations.close();
+      ctx.clearBookmarks();
+      ctx.clearHighlights();
+      ctx.resetHistory();
 
-    ctx.setBook(initialBookState);
-    ctx.setPosition({ chapterIndex: 0, page: 0, totalPages: 1, settled: true });
-    ctx.setNavState(initialNavState);
-    ctx.setChapterError(null);
-    ctx.setLoadingState({ isLoading: false, error: null });
-  }, [ctxRef]);
+      ctx.resetViews();
+      ctx.resetPageZoom();
+      ctx.resetScroll();
+      ctx.iframes.forEach(cleanupIframe);
+      ctx.setIframes([]);
+      ctx.resetLoader();
+      ctx.resetPageCounts("");
+
+      const path = ctx.book.bookPath;
+      const openId = ctx.book.bookInfo?.open_id;
+      if (path && openId) {
+        try {
+          const clientId = resolvedClientId ?? (await getClientId());
+          await closeBook(path, openId, seq, clientId);
+        } catch {
+          // 無視する
+        }
+      }
+      // 閉じている間に別の本が開かれたら、新しい本の画面を初期化しない
+      if (seq !== loadSeqRef.current) {
+        return false;
+      }
+
+      ctx.setBook(initialBookState);
+      ctx.setPosition({ chapterIndex: 0, page: 0, totalPages: 1, settled: true });
+      ctx.setNavState(initialNavState);
+      ctx.setChapterError(null);
+      ctx.setLoadingState({ isLoading: false, error: null });
+      return true;
+    },
+    [ctxRef]
+  );
 
   useEffect(() => {
+    // WebView の初期化時点で現行クライアント ID を Rust 側に確定させておく
+    void getClientId().catch(() => {});
     return () => {
       void cleanup();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  return { loadBook, cleanup };
+  return { loadBook, cleanup, getSessionSeq };
 }

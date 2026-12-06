@@ -237,4 +237,8 @@ pub struct EpubBookInfo {
     /// 移動した後に、本の記録を見つけ直すためのもの
     #[serde(default)]
     pub fingerprint: String,
+    /// 本を開いた回ごとの識別番号。遅れて届いた古い close_book が開き直した同じ本を
+    /// 閉じてしまわないようにする
+    #[serde(default)]
+    pub open_id: u64,
 }

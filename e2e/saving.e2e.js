@@ -191,7 +191,7 @@ test("an unavailable sync folder reports a separate failure while the local reco
 
 test("the sidebar tabs follow a width change after they were first measured", async () => {
   // フォントがあとから読み込まれると、タブの幅が変わって折り返しが変わる。最初に測った結果のままにしない
-  await click(page, "header.toolbar .toolbar-left > button:nth-child(2)");
+  await click(page, "header.toolbar .toolbar-left > button[aria-controls='sidebar-panel']");
   await waitFor(page, "document.querySelector('.sidebar.open') !== null");
   const tabs = ".sidebar.open .sidebar-tabs";
   try {
@@ -213,7 +213,7 @@ test("the sidebar tabs follow a width change after they were first measured", as
 
 test("the sidebar tabs in English sit in a 2x2 grid instead of leaving Search alone on a second row", async () => {
   // beforeAll が表示言語を英語にしている。英語の 4 つのタブは 1 行に入らない
-  await click(page, "header.toolbar .toolbar-left > button:nth-child(2)");
+  await click(page, "header.toolbar .toolbar-left > button[aria-controls='sidebar-panel']");
   await waitFor(page, "document.querySelector('.sidebar.open') !== null");
   try {
     await page.evaluate("document.fonts.ready.then(() => true)");

@@ -299,7 +299,14 @@ export function useChapterDisplay(ctxRef: React.RefObject<ChapterDisplayContext>
       let count: 1 | 2 = 1;
       // 本を開いた直後はまだ入れ物が隠れている。枠を測れるようにしてから組み方を決める。
       if (ctx.isChapterPrePaginated(index) && views.getReflowLayout()?.spreadActive) {
-        const range = getFixedSpreadRange(spine, index, book.pageDirection, ctx.isChapterPrePaginated, book.fixedSpreadShifted);
+        const range = getFixedSpreadRange(
+          spine,
+          index,
+          book.pageDirection,
+          ctx.isChapterPrePaginated,
+          book.fixedSpreadShifted,
+          book.pageDirection !== book.ownPageDirection
+        );
         start = range.start;
         count = range.count;
       }

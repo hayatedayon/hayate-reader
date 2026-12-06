@@ -47,6 +47,8 @@ export interface ViewContext {
   /** 利用者が、本の指定と違う `writingMode` を選んだ */
   forceWritingMode: boolean;
   pageDirection: PageDirection;
+  /** 利用者が、本の指定と逆の `pageDirection` を選んだ (固定ページの左右指定も反転する) */
+  reversePageDirection?: boolean;
   /** コミック・固定レイアウトの表示 (窓に収める・幅に合わせる) */
   fixedView: FixedView;
   /** 本の言語。言語を書いていない章の文書に使う (chapterHtml.ts の `language`) */
@@ -442,7 +444,14 @@ export const buildFixedView = (
     // 継ぎ目 X 座標 (= 左セルの幅) を物理ピクセルでも整数になる位置にそろえ、右セルで残りを埋める
     const leftWidth = spreadHalfWidth(containerWidth, dpr);
     const rightWidth = Math.max(1, containerWidth - leftWidth);
-    const firstSide = getPageSpread(spine[chapterIndex]?.properties ?? []);
+    const rawSide = getPageSpread(spine[chapterIndex]?.properties ?? []);
+    const firstSide = ctx.reversePageDirection
+      ? rawSide === "left"
+        ? "right"
+        : rawSide === "right"
+          ? "left"
+          : rawSide
+      : rawSide;
 
     if (secondChapter) {
       // page-spread の指定があればそちらが勝つ。無ければ読む向きで決める

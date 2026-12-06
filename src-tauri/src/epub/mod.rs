@@ -189,6 +189,7 @@ impl EpubParser {
                 total_chapters,
                 validation_messages: self.validation_messages.clone(),
                 fingerprint: String::new(),
+                open_id: 0,
             },
             spine,
         ))

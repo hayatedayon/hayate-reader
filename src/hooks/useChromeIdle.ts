@@ -1,8 +1,9 @@
 // 読んでいる間は、ツールバーのボタンを隠す。
 //
-// ポインタを動かすとすぐ出し、止まって少しすると隠す。キーでページを送ったときも隠す (読み
-// 進めている)。ポインタがツールバーの上にある間と、パネルが開いている間は隠さない。キーボードで
-// ツールバーに移ったときは、CSS の :focus-within が出したままにする (styles/toolbar.css)。
+// ポインタを動かすとすぐ出し、止まって少しすると隠す。キーでページを送ったときはポインタが
+// ツールバーの上に残っていても隠す (読み進めている)。ポインタがツールバーの上にある間は
+// タイマーでは隠さず、パネルが開いている間は隠さない。キーボードでツールバーに移ったときは、
+// CSS の :focus-within が出したままにする (styles/toolbar.css)。
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -40,9 +41,10 @@ export function isReadingKey(key: string): boolean {
  * `enabled` (本を開いていて、パネルが開いていない) の間、ポインタが止まっていれば true。
  * `setHovering` はツールバーの上にポインタがあるかを知らせる。
  */
-export function useChromeIdle(enabled: boolean) {
+export function useChromeIdle(enabled: boolean, fullscreen = false) {
   const [idle, setIdle] = useState(false);
   const hoveringRef = useRef(false);
+  const wasFullscreenRef = useRef(fullscreen);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** 最後にポインタが動いた時刻。mousemove ごとにタイマーを張り直さず、満了時に残りだけ延ばす */
   const lastMoveRef = useRef(0);
@@ -95,19 +97,38 @@ export function useChromeIdle(enabled: boolean) {
     const onMove = () => wake();
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey || !isReadingKey(e.key)) return;
-      if (hoveringRef.current) return;
+      const target = e.target as HTMLElement | null;
+      // フォーカスのあるボタンの Space はボタンを押す操作、入力欄は文字や値の操作
+      if (e.key === " " && target?.closest?.("button")) return;
+      if (target?.closest?.("input, select, textarea") && !target.closest?.(".position-slider")) return;
+      // 読み進め始めたら、ポインタがツールバーの上に残っていても隠す
+      hoveringRef.current = false;
       cancel();
       lastMoveRef.current = 0;
       setIdle(true);
     };
     window.addEventListener("mousemove", onMove);
+    window.addEventListener("mousedown", onMove);
     window.addEventListener("keydown", onKey);
     return () => {
       window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mousedown", onMove);
       window.removeEventListener("keydown", onKey);
       cancel();
     };
   }, [enabled, wake, schedule, cancel]);
+
+  // 全画面ボタンから入った直後はポインタがツールバーの上に残ったり、ウィンドウが広がって
+  // mouseleave が届かずにホバー状態が残ることがある。入ったタイミングでホバーを解除し、
+  // ポインタを動かさなければ時間経過で隠れるようにする
+  useEffect(() => {
+    const enteredFullscreen = fullscreen && !wasFullscreenRef.current;
+    wasFullscreenRef.current = fullscreen;
+    if (!enteredFullscreen || !enabled) return;
+    hoveringRef.current = false;
+    lastMoveRef.current = 0;
+    schedule(IDLE_DELAY_MS);
+  }, [enabled, fullscreen, schedule]);
 
   const setHovering = useCallback(
     (hovering: boolean) => {

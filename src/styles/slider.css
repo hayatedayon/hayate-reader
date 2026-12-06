@@ -30,6 +30,7 @@
 /* キーボードでスライダーに入ったら、ポインタが近づいていなくても出す (見えない部品にフォーカスが
    移らないように)。マウスで触っただけのとき (:focus-visible にならない) は今までどおり */
 .position-slider-container.visible,
+.position-slider-container.editing,
 .position-slider-container:has(:focus-visible) {
   opacity: 1;
   transform: translateY(0);
@@ -49,6 +50,37 @@
   font-weight: 500;
   color: var(--text-secondary);
   min-width: 32px;
+  text-align: center;
+}
+
+.position-jump-button {
+  padding: 2px 6px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-small);
+  background: transparent;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+
+.position-jump-button:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.page-jump-form {
+  display: inline-flex;
+  align-items: center;
+}
+
+.page-jump-input {
+  width: 56px;
+  padding: 2px 6px;
+  border: 1px solid var(--accent-color);
+  border-radius: var(--radius-small);
+  background-color: var(--bg-primary);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
   text-align: center;
 }
 

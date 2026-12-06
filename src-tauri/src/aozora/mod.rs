@@ -187,6 +187,7 @@ impl AozoraBook {
             spine: spine.clone(),
             validation_messages: Vec::new(),
             fingerprint: String::new(),
+            open_id: 0,
         };
 
         (

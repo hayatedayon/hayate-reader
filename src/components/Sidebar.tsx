@@ -57,7 +57,9 @@ interface SidebarProps {
   /** 選んだ文字から検索を頼まれた。欄に入れる言葉 */
   searchRequest: SearchRequest | null;
   onSearch: (query: string) => void;
-  onNavigateSearchHit: (hit: SearchHit, query: string) => void;
+  onNavigateSearchHit: (hit: SearchHit, query: string, index: number) => void;
+  activeSearchHitIndex?: number;
+  onStepSearchHit?: (delta: 1 | -1) => void;
 }
 
 function TocItem({
@@ -275,6 +277,8 @@ function SearchPanel({
   searchRequest,
   onSearch,
   onNavigate,
+  activeHitIndex,
+  onStepHit,
 }: {
   search: BookSearch;
   toc: TocItemType[];
@@ -282,11 +286,14 @@ function SearchPanel({
   focusSearch: number;
   searchRequest: SearchRequest | null;
   onSearch: (query: string) => void;
-  onNavigate: (hit: SearchHit) => void;
+  onNavigate: (hit: SearchHit, index: number) => void;
+  activeHitIndex: number;
+  onStepHit?: (delta: 1 | -1) => void;
 }) {
   const { m } = useI18n();
   const [draft, setDraft] = useState(search.query);
   const inputRef = useRef<HTMLInputElement>(null);
+  const resultsRef = useRef<HTMLUListElement>(null);
   /** 開いたときにあった頼みは、検索の履歴 (search.query) がもう映している。後から来た頼みだけ欄に入れる */
   const handledRequest = useRef(searchRequest?.n ?? 0);
   const selectDraft = useRef(false);
@@ -325,6 +332,11 @@ function SearchPanel({
     return names;
   }, [hits, toc, spine]);
 
+  useEffect(() => {
+    if (activeHitIndex < 0) return;
+    resultsRef.current?.querySelector(".search-hit.active")?.scrollIntoView?.({ block: "nearest" });
+  }, [activeHitIndex]);
+
   return (
     <div className="search-panel">
       <form
@@ -332,6 +344,10 @@ function SearchPanel({
         role="search"
         onSubmit={(e) => {
           e.preventDefault();
+          if (hits && hits.length > 0 && draft.trim() === search.query && onStepHit) {
+            onStepHit(1);
+            return;
+          }
           onSearch(draft);
         }}
       >
@@ -344,6 +360,16 @@ function SearchPanel({
           placeholder={m.sidebar.searchPlaceholder}
           aria-label={m.sidebar.searchPlaceholder}
           onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (!hits || hits.length === 0 || !onStepHit) return;
+            if (e.key === "F3") {
+              e.preventDefault();
+              onStepHit(e.shiftKey ? -1 : 1);
+            } else if (e.key === "Enter" && e.shiftKey && draft.trim() === search.query) {
+              e.preventDefault();
+              onStepHit(-1);
+            }
+          }}
         />
         <button className="search-button" type="submit">
           {m.sidebar.searchButton}
@@ -361,19 +387,50 @@ function SearchPanel({
       )}
       {(search.status === "done" || search.status === "searching") && hits && hits.length > 0 && (
         <>
-          <p className="search-summary" role="status">
-            {search.status === "searching"
-              ? m.sidebar.searchingCount(hits.length)
-              : search.results?.truncated
-                ? m.sidebar.searchTruncated(hits.length)
-                : m.sidebar.searchCount(hits.length)}
-          </p>
-          <ul className="search-results">
-            {hits.map((hit) => {
+          <div className="search-summary-row">
+            <p className="search-summary" role="status">
+              {search.status === "searching"
+                ? m.sidebar.searchingCount(hits.length)
+                : search.results?.truncated
+                  ? m.sidebar.searchTruncated(hits.length)
+                  : activeHitIndex >= 0 && activeHitIndex < hits.length
+                    ? m.sidebar.searchPosition(activeHitIndex + 1, hits.length)
+                    : m.sidebar.searchCount(hits.length)}
+            </p>
+            {onStepHit && (
+              <div className="search-step-controls">
+                <button
+                  type="button"
+                  className="search-step-button"
+                  onClick={() => onStepHit(-1)}
+                  title={m.sidebar.prevSearchHit}
+                  aria-label={m.sidebar.prevSearchHit}
+                >
+                  ↑
+                </button>
+                <button
+                  type="button"
+                  className="search-step-button"
+                  onClick={() => onStepHit(1)}
+                  title={m.sidebar.nextSearchHit}
+                  aria-label={m.sidebar.nextSearchHit}
+                >
+                  ↓
+                </button>
+              </div>
+            )}
+          </div>
+          <ul className="search-results" ref={resultsRef}>
+            {hits.map((hit, index) => {
               const section = sections.get(hit.chapterIndex);
+              const isActive = index === activeHitIndex;
               return (
                 <li key={`${hit.chapterIndex}-${hit.occurrence}`}>
-                  <button className="search-hit" onClick={() => onNavigate(hit)}>
+                  <button
+                    className={`search-hit${isActive ? " active" : ""}`}
+                    aria-current={isActive ? "true" : undefined}
+                    onClick={() => onNavigate(hit, index)}
+                  >
                     {section && <span className="search-hit-section">{section}</span>}
                     <span className="search-hit-text">
                       {hit.before}
@@ -414,6 +471,8 @@ export const Sidebar = memo(function Sidebar({
   searchRequest,
   onSearch,
   onNavigateSearchHit,
+  activeSearchHitIndex = -1,
+  onStepSearchHit,
 }: SidebarProps) {
   const { m, language } = useI18n();
   // 目次の無い本は最初のタブに出すものが無いので、代わりにしおりのタブから始める
@@ -501,8 +560,8 @@ export const Sidebar = memo(function Sidebar({
   const nothingToExport = bookmarks.length === 0 && highlights.length === 0;
 
   // 検索の一致を開いてもパネルは開いたままにし、次の一致をクリックひとつで開けるようにする
-  const handleNavigateSearchHit = (hit: SearchHit) => {
-    onNavigateSearchHit(hit, search.query);
+  const handleNavigateSearchHit = (hit: SearchHit, index: number) => {
+    onNavigateSearchHit(hit, search.query, index);
   };
 
   return (
@@ -554,6 +613,8 @@ export const Sidebar = memo(function Sidebar({
               searchRequest={searchRequest}
               onSearch={onSearch}
               onNavigate={handleNavigateSearchHit}
+              activeHitIndex={activeSearchHitIndex}
+              onStepHit={onStepSearchHit}
             />
           ) : tab === "toc" ? (
             toc.length > 0 ? (

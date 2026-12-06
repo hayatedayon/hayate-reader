@@ -85,4 +85,6 @@ export interface EpubBookInfo {
   validation_messages: ValidationMessage[];
   /** ファイルの指紋。移動した後に記録を見つけ直すためのもの */
   fingerprint: string;
+  /** 本を開いた回ごとの識別番号 (古い close_book が開き直した同じ本を閉じないようにする) */
+  open_id?: number;
 }

@@ -45,8 +45,11 @@ export function KeyboardHelp({ onClose }: KeyboardHelpProps) {
       [
         [[["gg"], ["Home"]], m.help.firstPage],
         [[["G"], ["End"]], m.help.lastPage],
+        [[["Ctrl", "G"]], m.help.jumpPage],
         [[["Backspace"]], m.help.back],
         [[["Ctrl", "F"], ["/"]], m.help.search],
+        [[["n"], ["F3"]], m.help.nextSearchHit],
+        [[["N"], ["Shift", "F3"]], m.help.prevSearchHit],
       ],
     ],
     [
@@ -79,6 +82,7 @@ export function KeyboardHelp({ onClose }: KeyboardHelpProps) {
       m.help.other,
       [
         [[["v"]], m.help.writingMode],
+        [[["p"]], m.help.spreadMode],
         [[["d"]], m.help.pageDirection],
         [[["s"]], m.help.fixedSpreadShift],
         [[["w"]], m.help.fixedView],

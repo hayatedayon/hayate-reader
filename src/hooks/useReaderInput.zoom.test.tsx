@@ -15,6 +15,7 @@ const navigation = (extra: Partial<ReaderNavigation> = {}): ReaderNavigation => 
   openNote: vi.fn(),
   openHelp: vi.fn(),
   toggleWritingMode: vi.fn(),
+  toggleSpreadMode: vi.fn(),
   togglePageDirection: vi.fn(),
   toggleFixedSpreadShift: vi.fn(),
   toggleFixedView: vi.fn(),
@@ -34,6 +35,33 @@ it("switches page direction once per key press and leaves modified shortcuts alo
   press("d", { repeat: true });
   press("d", { ctrlKey: true });
   expect(nav.togglePageDirection).toHaveBeenCalledTimes(1);
+});
+
+it("handles spread toggle (p), page jump (Ctrl+G) and search stepping (n/N/F3)", () => {
+  const openPageJump = vi.fn();
+  const nextSearchHit = vi.fn(() => true);
+  const prevSearchHit = vi.fn(() => true);
+  const nav = navigation({ openPageJump, nextSearchHit, prevSearchHit });
+  renderHook(() => useKeyboardNavigation(true, "rtl", 10, nav));
+
+  press("p");
+  press("p", { repeat: true });
+  expect(nav.toggleSpreadMode).toHaveBeenCalledTimes(1);
+
+  const jumpEvent = press("g", { ctrlKey: true });
+  expect(jumpEvent.defaultPrevented).toBe(true);
+  expect(openPageJump).toHaveBeenCalledTimes(1);
+
+  press("n");
+  expect(nextSearchHit).toHaveBeenCalledTimes(1);
+  press("N", { shiftKey: true });
+  expect(prevSearchHit).toHaveBeenCalledTimes(1);
+  const f3 = press("F3");
+  expect(f3.defaultPrevented).toBe(true);
+  expect(nextSearchHit).toHaveBeenCalledTimes(2);
+  const shiftF3 = press("F3", { shiftKey: true });
+  expect(shiftF3.defaultPrevented).toBe(true);
+  expect(prevSearchHit).toHaveBeenCalledTimes(2);
 });
 
 describe("keys on a zoomed page", () => {

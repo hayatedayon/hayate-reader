@@ -83,6 +83,10 @@ export function useChapterViews(ctxRef: React.RefObject<ChapterViewsContext>) {
     get pageDirection() {
       return ctxRef.current.book.pageDirection;
     },
+    get reversePageDirection() {
+      const { pageDirection, ownPageDirection } = ctxRef.current.book;
+      return pageDirection !== ownPageDirection;
+    },
     get fixedView() {
       return ctxRef.current.book.fixedView;
     },
@@ -183,7 +187,14 @@ export function useChapterViews(ctxRef: React.RefObject<ChapterViewsContext>) {
         const fixed = isChapterPrePaginated(index);
         const range =
           fixed && layout.spreadActive
-            ? getFixedSpreadRange(spine, index, book.pageDirection, isChapterPrePaginated, book.fixedSpreadShifted)
+            ? getFixedSpreadRange(
+                spine,
+                index,
+                book.pageDirection,
+                isChapterPrePaginated,
+                book.fixedSpreadShifted,
+                book.pageDirection !== book.ownPageDirection
+              )
             : { start: index, count: 1 };
         return { ...range, fixed };
       };

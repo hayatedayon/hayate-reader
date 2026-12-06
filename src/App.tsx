@@ -16,6 +16,7 @@
 
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { exportNotes as exportNotesFile } from "./api";
+import type { SearchHit } from "./reader/search";
 import { Toolbar } from "./components/Toolbar";
 import { Sidebar, type SearchRequest, type SidebarTab } from "./components/Sidebar";
 import { SettingsPanel } from "./components/SettingsPanel";
@@ -197,6 +198,8 @@ function App() {
     retryChapter,
     dismissChapterError,
     flushPending,
+    cleanup,
+    getSessionSeq,
     pageRead,
   } = useEpub(containerRef, settings, showNotice);
   // 変えた設定のファイルへの書き込みを、画面の出入りと閉じるときに結ぶ (./hooks/useSettingsFile.ts)
@@ -225,6 +228,41 @@ function App() {
   }, [setSidebarTab]);
   /** 検索の欄に入れる言葉 (選んだ文字から)。番号は、同じ言葉をもう一度頼まれたと分けるため */
   const [searchRequest, setSearchRequest] = useState<SearchRequest | null>(null);
+  /** 現在の検索実行で開いている一致の位置 (本や検索実行が変わると無効) */
+  const [searchHit, setSearchHit] = useState<{ bookPath: string | null; searchId: number; index: number } | null>(
+    null
+  );
+  const activeSearchHitIndex =
+    searchHit &&
+    bookSearch.searchId > 0 &&
+    searchHit.bookPath === bookPath &&
+    searchHit.searchId === bookSearch.searchId
+      ? searchHit.index
+      : -1;
+  const handleNavigateSearchHit = useCallback(
+    (hit: SearchHit, query: string, index: number) => {
+      setSearchHit({ bookPath, searchId: bookSearch.searchId, index });
+      goToSearchHit(hit, query);
+    },
+    [bookPath, bookSearch.searchId, goToSearchHit]
+  );
+  const stepSearchHit = useCallback(
+    (delta: 1 | -1): boolean => {
+      const hits = bookSearch.results?.hits;
+      if (!hits || hits.length === 0) return false;
+      const nextIndex =
+        activeSearchHitIndex < 0
+          ? delta > 0
+            ? 0
+            : hits.length - 1
+          : (activeSearchHitIndex + delta + hits.length) % hits.length;
+      setSearchHit({ bookPath, searchId: bookSearch.searchId, index: nextIndex });
+      goToSearchHit(hits[nextIndex], bookSearch.query);
+      return true;
+    },
+    [bookSearch.results, bookSearch.query, bookSearch.searchId, activeSearchHitIndex, bookPath, goToSearchHit]
+  );
+  const [pageJumpRequest, setPageJumpRequest] = useState(0);
   const bookSearchRun = bookSearch.search;
   /** `query` を検索の欄に入れ、検索を始めて、検索のタブを開く (選んだ文字をこの本で検索) */
   const searchFor = useCallback(
@@ -399,6 +437,9 @@ function App() {
   const toggleWritingMode = useCallback(() => {
     if (canChangeWritingMode) setWritingMode(writingMode === "vertical" ? "horizontal" : "vertical");
   }, [canChangeWritingMode, setWritingMode, writingMode]);
+  const toggleSpreadMode = useCallback(() => {
+    setSpreadMode(settings.spreadMode === "none" ? "auto" : "none");
+  }, [settings.spreadMode, setSpreadMode]);
   const togglePageDirection = useCallback(() => {
     setPageDirection(pageDirection === "rtl" ? "ltr" : "rtl");
   }, [pageDirection, setPageDirection]);
@@ -427,6 +468,16 @@ function App() {
     resumeLinkSelection.current = resumeSelection;
   }, [resumeSelection]);
 
+  const slider = useSliderVisibility(hasBook);
+  const showSlider = slider.show;
+  const openPageJump = useCallback(() => {
+    if (totalChapters <= 0) return;
+    showSlider();
+    setPageJumpRequest((n) => n + 1);
+  }, [totalChapters, showSlider]);
+  const nextSearchHit = useCallback(() => stepSearchHit(1), [stepSearchHit]);
+  const prevSearchHit = useCallback(() => stepSearchHit(-1), [stepSearchHit]);
+
   useKeyboardNavigation(turnsPages, pageDirection, totalPages, {
     goToNext,
     goToPrev,
@@ -437,9 +488,13 @@ function App() {
     openNote,
     openHelp,
     toggleWritingMode,
+    toggleSpreadMode,
     togglePageDirection,
     toggleFixedSpreadShift,
     toggleFixedView,
+    openPageJump,
+    nextSearchHit,
+    prevSearchHit,
     zoom: pageZoom.zoom,
     panStep: pageZoom.step,
   });
@@ -463,7 +518,23 @@ function App() {
     ? highlights.find((highlight) => highlight.id === noteTarget.highlightId)
     : undefined;
 
-  const slider = useSliderVisibility(hasBook);
+  const closeCurrentBook = useCallback(async () => {
+    const sessionSeq = getSessionSeq();
+    await flushPending();
+    if (getSessionSeq() !== sessionSeq) return;
+    const closed = await cleanup(sessionSeq);
+    if (!closed) return;
+    setIsTocOpen(false);
+    setZoomedImage(null);
+    setNoteTarget(null);
+    setMenu(null);
+    setFootnote(null);
+    setSearchRequest(null);
+    setSearchHit(null);
+  }, [getSessionSeq, flushPending, cleanup]);
+  const handleCloseBook = useCallback(() => {
+    void closeCurrentBook();
+  }, [closeCurrentBook]);
 
   const toggleToc = useCallback(() => {
     setIsTocOpen((prev) => !prev);
@@ -500,7 +571,8 @@ function App() {
   });
 
   const chrome = useChromeIdle(
-    hasBook && !isLoading && !anyPanelOpen && !noteTarget && !isHelpOpen && !isLicensesOpen && !menuOpen && !footnoteOpen
+    hasBook && !isLoading && !anyPanelOpen && !noteTarget && !isHelpOpen && !isLicensesOpen && !menuOpen && !footnoteOpen,
+    isFullscreen
   );
   const spine = book?.spine ?? NO_SPINE;
   const chapterLabel = useMemo(
@@ -510,11 +582,14 @@ function App() {
   // 読み上げが「フレーム」とだけ言わないよう、本文の枠に章の名前を付ける
   useIframeTitles(containerRef, chapterLabel || m.viewer.bookText);
 
+  const hideCursor = isFullscreen && hasBook && chrome.idle && !slider.isVisible && !zoomedImage;
+
   return (
-    <div className={`app${isDragging ? " dragging" : ""}${linkSelection.selection ? " link-selecting" : ""}${isFullscreen && hasBook ? " fullscreen-reading" : ""}`}>
+    <div className={`app${isDragging ? " dragging" : ""}${linkSelection.selection ? " link-selecting" : ""}${isFullscreen && hasBook ? " fullscreen-reading" : ""}${hideCursor ? " cursor-hidden" : ""}`}>
       <Toolbar
         title={title}
         author={authorLine}
+        onCloseBook={handleCloseBook}
         onOpenFile={openFile}
         onToggleToc={toggleToc}
         onOpenSearch={openSearch}
@@ -558,7 +633,9 @@ function App() {
         search={bookSearch}
         searchRequest={searchRequest}
         onSearch={bookSearch.search}
-        onNavigateSearchHit={goToSearchHit}
+        onNavigateSearchHit={handleNavigateSearchHit}
+        activeSearchHitIndex={activeSearchHitIndex}
+        onStepSearchHit={stepSearchHit}
       />
 
       <DisplayPanel
@@ -814,6 +891,7 @@ function App() {
           pageDirection={pageDirection}
           onSeek={goToPage}
           pace={pace}
+          jumpRequest={pageJumpRequest}
         />
       )}
     </div>

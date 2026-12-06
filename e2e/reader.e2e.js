@@ -67,7 +67,7 @@ const VISIBLE_TEXT = `${READING_FRAMES}
   .map((f) => f.contentDocument?.body?.innerText ?? '')
   .join('\\n')`;
 
-const TOC_BUTTON = "header.toolbar .toolbar-left > button:nth-child(2)";
+const TOC_BUTTON = "header.toolbar .toolbar-left > button[aria-controls='sidebar-panel']";
 /** 画像はアプリの book-resource プロトコルから来る (resources.rs) */
 const RESOURCE_URL = /^(book-resource:\/\/localhost|http:\/\/book-resource\.localhost)\//;
 /** 画面の章の画像。それぞれの出どころと、読み込めたか */
@@ -4434,6 +4434,10 @@ describe("fullscreen reading", () => {
       await waitFor(page, `document.querySelector('.toolbar.idle') !== null`);
       if (highContrast) {
         expect(await page.evaluate("getComputedStyle(document.querySelector('.toolbar')).opacity")).toBe("1");
+        expect(await page.evaluate("getComputedStyle(document.querySelector('.nav-zone-left')).cursor")).not.toBe("none");
+      } else {
+        expect(await page.evaluate("document.querySelector('.fullscreen-reading.cursor-hidden') !== null")).toBe(true);
+        expect(await page.evaluate("getComputedStyle(document.querySelector('.nav-zone-left')).cursor")).toBe("none");
       }
       const screenshots = path.join(RUN_DIR, "screenshots");
       mkdirSync(screenshots, { recursive: true });
@@ -4441,6 +4445,8 @@ describe("fullscreen reading", () => {
 
       await page.evaluate(`window.dispatchEvent(new MouseEvent('mousemove'))`);
       await waitFor(page, `document.querySelector('.toolbar:not(.idle)') !== null`);
+      expect(await page.evaluate("document.querySelector('.cursor-hidden') === null")).toBe(true);
+      expect(await page.evaluate("getComputedStyle(document.querySelector('.nav-zone-left')).cursor")).toBe("w-resize");
       const height = await page.evaluate("document.querySelector('.epub-content').clientHeight");
       if (highContrast) expect(height).toBe(originalHeight);
       else expect(height).toBeGreaterThan(originalHeight);
@@ -4450,9 +4456,99 @@ describe("fullscreen reading", () => {
       expect(await page.evaluate(`document.querySelector('.fullscreen-reading') !== null`)).toBe(true);
       await press(page, "Escape");
       await waitFor(page, "document.querySelector('.fullscreen-reading') === null");
+
+      // ツールバーの全画面ボタンから入っても、ホバーやフォーカスが残らずキー送りでツールバーが隠れる
+      await page.evaluate(`(() => {
+        const header = document.querySelector('.toolbar');
+        const button = document.querySelector('.toolbar button[aria-keyshortcuts="F11"]');
+        header.dispatchEvent(new MouseEvent('mouseenter', { screenX: 1100, screenY: 40, clientX: 1100, clientY: 20 }));
+        button.focus();
+        button.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+      })()`);
+      await waitFor(page, "document.querySelector('.fullscreen-reading') !== null");
+      expect(await page.evaluate(`document.activeElement === document.querySelector('.toolbar button[aria-keyshortcuts="F11"]')`)).toBe(false);
+      await press(page, "ArrowRight", { selector: "body" });
+      await waitFor(page, "document.querySelector('.toolbar.idle') !== null");
+      if (!highContrast) {
+        expect(await page.evaluate("getComputedStyle(document.querySelector('.toolbar')).opacity")).toBe("0");
+      }
+      await press(page, "Escape");
+      await waitFor(page, "document.querySelector('.fullscreen-reading') === null");
     } finally {
       await page.evaluate(`window.e2eRestoreFullscreen(); delete window.e2eRestoreFullscreen`);
     }
+  });
+});
+
+describe("0.1.3 reading shortcuts and navigation", () => {
+  test("toggles spread with p, jumps by page number with Ctrl+G, steps search hits with n/N, and returns to recent books", async () => {
+    await open("horizontal");
+    await waitFor(page, "document.querySelectorAll('.epub-content [data-active-chapter-view] iframe').length >= 1");
+
+    // p キーで見開き / 1 ページを切り替えられる (単ページ表示にしてページ番号ジャンプも確かめる)
+    await openDisplay();
+    const initialSpread = await page.evaluate(
+      `document.querySelector('.spread-mode-switcher button:nth-child(2)').getAttribute('aria-pressed') === 'true'`
+    );
+    await press(page, "Escape");
+    await waitFor(page, "document.querySelector('.display-panel.open') === null");
+    await press(page, "p", { selector: "body" });
+    await openDisplay();
+    await waitFor(
+      page,
+      `document.querySelector('.spread-mode-switcher button:nth-child(2)').getAttribute('aria-pressed') === '${!initialSpread}'`
+    );
+    await press(page, "Escape");
+    await waitFor(page, "document.querySelector('.display-panel.open') === null");
+    // 単ページ表示になっていることを保証する
+    if (!initialSpread) {
+      await press(page, "p", { selector: "body" });
+    }
+    await waitFor(page, "document.querySelectorAll('.epub-content [data-active-chapter-view] iframe').length === 1");
+
+    // Ctrl+G でページ番号を直接入力してジャンプできる
+    const targetPage = Math.min(3, await totalPages());
+    await press(page, "g", { selector: "body", ctrl: true });
+    await waitFor(page, "document.querySelector('.page-jump-input') !== null");
+    await fill(page, ".page-jump-input", String(targetPage));
+    await page.evaluate(`document.querySelector('.page-jump-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))`);
+    await waitFor(page, "document.querySelector('.page-jump-input') === null");
+    await waitFor(page, `document.querySelector('.position-jump-button')?.textContent?.trim() === '${targetPage}'`);
+    if (initialSpread) {
+      await press(page, "p", { selector: "body" });
+    }
+
+    // 検索結果を n / N で次・前の一致へ移動できる
+    await press(page, "/", { selector: "body" });
+    await waitFor(page, "document.querySelector('.search-input') !== null");
+    await fill(page, ".search-input", "the");
+    await click(page, ".search-button");
+    await waitFor(page, "document.querySelectorAll('.search-hit').length >= 2");
+    await press(page, "Escape");
+    await waitFor(page, "document.querySelector('.sidebar.open') === null");
+    await press(page, "n", { selector: "body" });
+    await press(page, "n", { selector: "body" });
+    await press(page, "/", { selector: "body" });
+    await waitFor(page, "document.querySelector('.search-hit.active') !== null");
+    const activeIndexAfterNext = await page.evaluate(
+      `[...document.querySelectorAll('.search-hit')].findIndex((el) => el.classList.contains('active'))`
+    );
+    expect(activeIndexAfterNext).toBe(1);
+    await press(page, "Escape");
+    await waitFor(page, "document.querySelector('.sidebar.open') === null");
+    await press(page, "N", { selector: "body", shift: true });
+    await press(page, "/", { selector: "body" });
+    await waitFor(
+      page,
+      `[...document.querySelectorAll('.search-hit')].findIndex((el) => el.classList.contains('active')) === 0`
+    );
+    await press(page, "Escape");
+    await waitFor(page, "document.querySelector('.sidebar.open') === null");
+
+    // ツールバーのボタンで本を閉じて「最近読んだ本」画面に戻れる
+    await page.evaluate(`document.querySelector('.toolbar-left .toolbar-button')?.click()`);
+    await waitFor(page, "document.querySelector('.welcome-screen') !== null");
+    await waitFor(page, "document.querySelectorAll('.recent-item').length >= 1");
   });
 });
 

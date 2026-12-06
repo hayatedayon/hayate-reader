@@ -48,4 +48,57 @@ describe("useChromeIdle", () => {
     act(() => void vi.advanceTimersByTime(IDLE_DELAY_MS - 500));
     expect(result.current.idle).toBe(true);
   });
+
+  it("hides immediately on reading keys even when the pointer was left over the toolbar", () => {
+    vi.useFakeTimers();
+    const { result } = renderHook(() => useChromeIdle(true, true));
+    act(() => result.current.setHovering(true));
+    act(() => void vi.advanceTimersByTime(FIRST_IDLE_DELAY_MS + IDLE_DELAY_MS));
+    expect(result.current.idle).toBe(false);
+
+    act(() => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })));
+    expect(result.current.idle).toBe(true);
+  });
+
+  it("does not hide when Space activates a focused button", () => {
+    vi.useFakeTimers();
+    const button = document.createElement("button");
+    document.body.append(button);
+    try {
+      const { result } = renderHook(() => useChromeIdle(true, true));
+      act(() => void button.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true })));
+      expect(result.current.idle).toBe(false);
+    } finally {
+      button.remove();
+    }
+  });
+
+  it("clears sticky toolbar hover when entering fullscreen so the toolbar hides if the pointer stays still", () => {
+    vi.useFakeTimers();
+    let fullscreen = false;
+    const { result, rerender } = renderHook(() => useChromeIdle(true, fullscreen));
+    act(() => result.current.setHovering(true));
+    act(() => void vi.advanceTimersByTime(FIRST_IDLE_DELAY_MS + IDLE_DELAY_MS));
+    expect(result.current.idle).toBe(false);
+
+    fullscreen = true;
+    rerender();
+    act(() => void vi.advanceTimersByTime(IDLE_DELAY_MS - 1));
+    expect(result.current.idle).toBe(false);
+    act(() => void vi.advanceTimersByTime(1));
+    expect(result.current.idle).toBe(true);
+  });
+
+  it("wakes on mousedown and hides again after the idle delay", () => {
+    vi.useFakeTimers();
+    const { result } = renderHook(() => useChromeIdle(true, true));
+    act(() => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })));
+    expect(result.current.idle).toBe(true);
+
+    act(() => void window.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })));
+    expect(result.current.idle).toBe(false);
+
+    act(() => void vi.advanceTimersByTime(IDLE_DELAY_MS));
+    expect(result.current.idle).toBe(true);
+  });
 });

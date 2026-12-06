@@ -517,12 +517,13 @@ export const DisplayPanel = memo(function DisplayPanel({
             <span className="setting-label">
               <span>{m.display.pages}</span>
             </span>
-            <div className="segmented spread-mode-switcher" role="group" aria-label={m.display.pages}>
+            <div className="segmented spread-mode-switcher" role="group" aria-label={m.display.pages} aria-keyshortcuts="P">
               <button
                 type="button"
                 className={`mode-button ${settings.spreadMode === "none" ? "active" : ""}`}
                 onClick={() => onSpreadModeChange("none")}
                 aria-pressed={settings.spreadMode === "none"}
+                aria-keyshortcuts="P"
                 title={m.toolbar.singlePage}
               >
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -535,6 +536,7 @@ export const DisplayPanel = memo(function DisplayPanel({
                 className={`mode-button ${settings.spreadMode === "auto" ? "active" : ""}`}
                 onClick={() => onSpreadModeChange("auto")}
                 aria-pressed={settings.spreadMode === "auto"}
+                aria-keyshortcuts="P"
                 title={m.toolbar.spread}
               >
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
