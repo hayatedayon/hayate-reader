@@ -135,11 +135,28 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
+      - name: Select release bundles
+        id: bundles
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(jq -r .version package.json)
+          args=
+          # 試しのビルドでも、アプリの版にプレリリースの印があればインストーラを省く。
+          if [[ "$version" == *-* ]]; then
+            case "$RUNNER_OS" in
+              Linux) args='--bundles appimage' ;;
+              Windows) args='--no-bundle' ;;
+              macOS) args='--bundles dmg' ;;
+            esac
+          fi
+          echo "args=$args" >> "$GITHUB_OUTPUT"
+
       # tauri build が beforeBuildCommand (npm run build) を自分で動かす。
       - name: Build Tauri app
         uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
         with:
-          args: --target ${{ matrix.target }}
+          args: --target ${{ matrix.target }} ${{ steps.bundles.outputs.args }}
 
       # AppImage は、WebKitGTK・GTK・GStreamer とその依存を、このイメージから同梱する。
       # それらのライセンス (LGPL を含む) は、表示とソースコードを一緒に渡すことを求めるので、
@@ -253,16 +270,20 @@ jobs:
           }
           case "$RUNNER_OS" in
             Linux)
-              add "$BUNDLE/deb/*.deb" "$stem.deb"
-              add "$BUNDLE/rpm/*.rpm" "$stem.rpm"
+              if [[ "$version" != *-* ]]; then
+                add "$BUNDLE/deb/*.deb" "$stem.deb"
+                add "$BUNDLE/rpm/*.rpm" "$stem.rpm"
+              fi
               add "$BUNDLE/appimage/*.AppImage" "$stem.AppImage"
               add "$BUNDLE/portable/*-portable.tar.gz" "$stem-portable.tar.gz"
               add "$BUNDLE/licenses/BUNDLED_LIBRARIES.txt" "BUNDLED_LIBRARIES.txt"
               add "$BUNDLE/licenses/*-appimage-sources.tar" "$stem-appimage-sources.tar"
               ;;
             Windows)
-              add "$BUNDLE/msi/*.msi" "$stem-setup.msi"
-              add "$BUNDLE/nsis/*.exe" "$stem-setup.exe"
+              if [[ "$version" != *-* ]]; then
+                add "$BUNDLE/msi/*.msi" "$stem-setup.msi"
+                add "$BUNDLE/nsis/*.exe" "$stem-setup.exe"
+              fi
               add "$BUNDLE/portable/*-portable.zip" "$stem-portable.zip"
               ;;
             macOS)
