@@ -64,6 +64,55 @@ impl Limit {
     }
 }
 
+/// `YYYY-MM-DDTHH:MM:SS.sssZ` で、暦と時刻の範囲に収まる正規の日時か
+/// (Hayate Library の `reading_marks::is_canonical_stamp` と同じ判定)
+pub fn is_canonical_stamp(value: &str) -> bool {
+    let b = value.as_bytes();
+    if b.len() != 24
+        || b[4] != b'-'
+        || b[7] != b'-'
+        || b[10] != b'T'
+        || b[13] != b':'
+        || b[16] != b':'
+        || b[19] != b'.'
+        || b[23] != b'Z'
+    {
+        return false;
+    }
+    let digits = |from: usize, len: usize| -> Option<u32> {
+        let mut acc = 0u32;
+        for &byte in &b[from..from + len] {
+            if !byte.is_ascii_digit() {
+                return None;
+            }
+            acc = acc * 10 + u32::from(byte - b'0');
+        }
+        Some(acc)
+    };
+    let (Some(year), Some(month), Some(day), Some(hour), Some(minute), Some(second), Some(_millis)) = (
+        digits(0, 4),
+        digits(5, 2),
+        digits(8, 2),
+        digits(11, 2),
+        digits(14, 2),
+        digits(17, 2),
+        digits(20, 3),
+    ) else {
+        return false;
+    };
+    if !(1..=12).contains(&month) || day == 0 || hour > 23 || minute > 59 || second > 59 {
+        return false;
+    }
+    let leap = (year.is_multiple_of(4) && !year.is_multiple_of(100)) || year.is_multiple_of(400);
+    let max_day = match month {
+        2 if leap => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    };
+    day <= max_day
+}
+
 /// UNIX 時刻 (ミリ秒) を `YYYY-MM-DDTHH:MM:SS.sssZ` にする
 fn format_iso(ms: i64) -> String {
     let days = ms.div_euclid(86_400_000);
@@ -149,6 +198,17 @@ mod tests {
             assert_eq!(format_iso(parse_iso(text).unwrap()), text);
         }
         assert_eq!(parse_iso("zzz"), None);
+    }
+
+    #[test]
+    fn canonical_stamp_checks_format_and_calendar() {
+        assert!(is_canonical_stamp("2026-03-01T10:00:00.000Z"));
+        assert!(is_canonical_stamp("2024-02-29T23:59:59.999Z"));
+        assert!(!is_canonical_stamp(""));
+        assert!(!is_canonical_stamp("2026-03-01T10:00:00Z"));
+        assert!(!is_canonical_stamp("2023-02-29T10:00:00.000Z"));
+        assert!(!is_canonical_stamp("2026-03-01T24:00:00.000Z"));
+        assert!(!is_canonical_stamp("not-a-timestamp"));
     }
 
     #[test]

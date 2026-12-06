@@ -3507,8 +3507,7 @@ describe("the reading log", () => {
   // 読んだ時間と読み終えた日は、読書位置とは別のファイルに、この端末の分だけを書く
   // (src-tauri/src/reading_log.rs)。窓が後ろへ回ったとき (blur) までを数えて、すぐ書く
   const READING_LOG_FILE = path.join(path.dirname(READING_STATE_FILE), "reading-log.json");
-  const localDay = () => {
-    const now = new Date();
+  const localDay = (now = new Date()) => {
     const pad = (n) => String(n).padStart(2, "0");
     return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
   };
@@ -3600,12 +3599,52 @@ describe("the reading log", () => {
     await sleep(500);
     const again = await loggedBook(state.fingerprint, () => true);
     expect(again.finishes).toHaveLength(1);
-    // 前半へ戻って、また最後まで読めば、新しい 1 回
+    // 同じ日のうちに前半へ戻って末尾へ到達しても、1 日 1 回までなので増えない
     await press(page, "Home", { selector: "body" });
     await waitFor(page, `${PAGE_LABELS}.current === 1`);
     await press(page, "End", { selector: "body" });
-    const reread = await loggedBook(state.fingerprint, (b) => (b.finishes ?? []).length === 2);
-    expect(reread.finishes).toHaveLength(2);
+    await waitFor(page, `${PAGE_LABELS}.current >= ${PAGE_LABELS}.total - 1`);
+    await page.evaluate(`window.dispatchEvent(new Event('blur'))`);
+    await sleep(500);
+    const sameDay = await loggedBook(state.fingerprint, () => true);
+    expect(sameDay.finishes).toHaveLength(1);
+
+    // 翌日になって前半から読み直して末尾へ着けば、新しい 1 回として記録される
+    const tomorrow = new Date();
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    tomorrow.setHours(12, 0, 0, 0);
+    const nextDay = localDay(tomorrow);
+    const nextDayMs = tomorrow.getTime();
+    await page.evaluate(`(() => {
+      const RealDate = Date;
+      const offset = ${nextDayMs} - RealDate.now();
+      window.e2eRealDate = RealDate;
+      class ShiftedDate extends RealDate {
+        constructor(...args) {
+          if (args.length === 0) super(RealDate.now() + offset);
+          else super(...args);
+        }
+        static now() {
+          return RealDate.now() + offset;
+        }
+      }
+      window.Date = ShiftedDate;
+    })()`);
+    try {
+      await press(page, "Home", { selector: "body" });
+      await waitFor(page, `${PAGE_LABELS}.current === 1`);
+      await press(page, "End", { selector: "body" });
+      const reread = await loggedBook(state.fingerprint, (b) => (b.finishes ?? []).length === 2);
+      expect(reread.finishes).toHaveLength(2);
+      expect(reread.finishes[1].day).toBe(nextDay);
+    } finally {
+      await page.evaluate(`(() => {
+        if (window.e2eRealDate) {
+          window.Date = window.e2eRealDate;
+          delete window.e2eRealDate;
+        }
+      })()`);
+    }
     // 次の試験に最初のページから渡す
     await press(page, "Home", { selector: "body" });
     await waitFor(page, `${PAGE_LABELS}.current === 1`);

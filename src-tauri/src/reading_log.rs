@@ -180,10 +180,8 @@ fn clean(file: &mut LogFile) {
         book.identifier = clamp_text(std::mem::take(&mut book.identifier), MAX_TEXT_CHARS);
         book.title = clamp_text(std::mem::take(&mut book.title), MAX_TEXT_CHARS);
         book.author = clamp_text(std::mem::take(&mut book.author), MAX_TEXT_CHARS);
-        book.finishes.retain(|finish| is_day(&finish.day));
-        for finish in &mut book.finishes {
-            finish.at = clamp_text(std::mem::take(&mut finish.at), 64);
-        }
+        book.finishes
+            .retain(|finish| is_day(&finish.day) && crate::clock::is_canonical_stamp(&finish.at));
         book.finishes.sort_by(|a, b| a.at.cmp(&b.at));
         dedup_finishes_by_day(&mut book.finishes);
         book.finishes.truncate(MAX_FINISHES);
@@ -237,11 +235,7 @@ fn add_within(dir: &Path, delta: Delta, max_bytes: u64) -> std::io::Result<bool>
     let mut finishes: Vec<Finish> = delta
         .finishes
         .into_iter()
-        .filter(|finish| is_day(&finish.day))
-        .map(|mut finish| {
-            finish.at = clamp_text(finish.at, 64);
-            finish
-        })
+        .filter(|finish| is_day(&finish.day) && crate::clock::is_canonical_stamp(&finish.at))
         .collect();
     finishes.sort_by(|a, b| a.at.cmp(&b.at));
     if !has_time && finishes.is_empty() && delta.restarted.is_none() {
@@ -503,6 +497,44 @@ mod tests {
             vec![
                 finish("2026-03-01T09:00:00.000Z", "2026-03-01"),
                 finish("2026-03-02T01:00:00.000Z", "2026-03-02"),
+            ]
+        );
+    }
+
+    #[test]
+    fn invalid_timestamps_do_not_drop_valid_same_day_finishes() {
+        let dir = tempfile::tempdir().unwrap();
+        // 既存ファイルに空文字や不正な日時と同日の有効な記録が混在している場合、
+        // 不正な記録を除いたうえで有効な記録を代表として残す
+        fs::write(
+            file_path(dir.path()),
+            format!(
+                r#"{{"version":1,"books":{{"{FP}":{{"title":"猫","finishes":[{{"at":"","day":"2026-03-01"}},{{"at":"2026-03-01T10:00:00.000Z","day":"2026-03-01"}},{{"at":"invalid","day":"2026-03-02"}}]}}}}}}"#
+            ),
+        )
+        .unwrap();
+        assert_eq!(
+            status(dir.path(), FP),
+            Status {
+                finishes: 1,
+                restarted: false,
+                last_finish_day: Some("2026-03-01".into()),
+            }
+        );
+
+        // 追加分にも不正な日時と同日の有効な記録が混在していても、有効な記録だけが保存される
+        let mut d = delta(FP, "2026-03-02", 60, 0);
+        d.finishes = vec![
+            finish("", "2026-03-02"),
+            finish("2026-03-02T15:00:00.000Z", "2026-03-02"),
+            finish("2026-03-02T12:00:00.000Z", "2026-03-02"),
+        ];
+        add(dir.path(), d).unwrap();
+        assert_eq!(
+            read(dir.path()).books[FP].finishes,
+            vec![
+                finish("2026-03-01T10:00:00.000Z", "2026-03-01"),
+                finish("2026-03-02T12:00:00.000Z", "2026-03-02"),
             ]
         );
     }
