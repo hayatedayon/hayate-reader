@@ -384,12 +384,19 @@ function appEnv(port) {
   return env;
 }
 
+const DEFAULT_WEBVIEW2_ARGS = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection";
+
+function readTauriConfig() {
+  return JSON.parse(readFileSync(path.join(ROOT, "src-tauri", "tauri.conf.json"), "utf8"));
+}
+
 /**
- * WebView2 に渡す引数。Tauri (wry) が既定で渡す --disable-features を置き換えてしまうので、
- * それも一緒に入れる
+ * WebView2 に渡す引数。tauri.conf.json に書いた引数 (Windows の DirectComposition 無効化や
+ * wry 既定の --disable-features) を保ったまま、DevTools Protocol の口を開く引数を足す
  */
-function webView2Arguments(port) {
-  return `--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port=${port}`;
+function webView2Arguments(port, baseArgs) {
+  const inherited = (baseArgs ?? readTauriConfig().app?.windows?.[0]?.additionalBrowserArgs ?? DEFAULT_WEBVIEW2_ARGS).trim();
+  return `${inherited} --remote-debugging-port=${port}`;
 }
 
 /**
@@ -399,8 +406,11 @@ function webView2Arguments(port) {
  * ので、tauri.conf.json の窓に足して書く。設定が変わるとアプリのクレートだけ作り直される
  */
 function writeWebView2Config(port) {
-  const conf = JSON.parse(readFileSync(path.join(ROOT, "src-tauri", "tauri.conf.json"), "utf8"));
-  const windows = conf.app.windows.map((window) => ({ ...window, additionalBrowserArgs: webView2Arguments(port) }));
+  const conf = readTauriConfig();
+  const windows = conf.app.windows.map((window) => ({
+    ...window,
+    additionalBrowserArgs: webView2Arguments(port, window.additionalBrowserArgs),
+  }));
   const file = path.join(RUN_DIR, "tauri.webview2.json");
   writeFileSync(file, JSON.stringify({ app: { windows } }));
   return file;
