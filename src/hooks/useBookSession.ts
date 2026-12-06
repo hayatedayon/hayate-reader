@@ -72,6 +72,12 @@ export interface BookSessionContext {
   resetPageCounts: (key: string) => void;
 }
 
+/** WebView の読み込みごとに一意な識別子。WebView 再読み込み後に要求番号が 1 から戻っても区別できる */
+const SESSION_CLIENT_ID =
+  typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
 /** Rust 側の `BookStore` と突き合わせる単調増加の要求番号 (再マウントをまたいでも戻らない) */
 let nextSessionSeq = 0;
 
@@ -83,8 +89,6 @@ export function useBookSession(ctxRef: React.RefObject<BookSessionContext>) {
    * 記録として保存される。
    */
   const loadSeqRef = useRef(0);
-  /** 開いている途中の本 (無ければ null)。やめた開き方が、後から開いた同じ本を閉じないため */
-  const loadingPathRef = useRef<string | null>(null);
 
   /**
    * 本を前回読んだところで開く。Hayate Library が頼んだときは `bookmarkId` のしおりの位置で
@@ -95,17 +99,16 @@ export function useBookSession(ctxRef: React.RefObject<BookSessionContext>) {
       const ctx = ctxRef.current;
       const seq = ++nextSessionSeq;
       loadSeqRef.current = seq;
-      loadingPathRef.current = path;
       const superseded = () => seq !== loadSeqRef.current;
       let openedId: number | undefined;
       /**
-       * やめた開き方が Rust 側で開いた本を閉じる。`open_id` が 0 なら Rust 側で古い要求として
-       * 登録をスキップ済みなので何もしない。`open_id` が正ならその世代だけを閉じる
+       * やめた開き方が Rust 側へ登録した本だけを閉じる。オープン失敗時 (`undefined`) や
+       * Rust 側で古い要求として登録されなかった場合 (`0`) は何も送らず、別の要求が開き直した
+       * 同じパスの本を誤って閉じないようにする
        */
       const abandon = () => {
-        if (openedId === 0) return;
-        if (openedId === undefined && (loadingPathRef.current === path || ctx.book.bookPath === path)) return;
-        closeBook(path, openedId).catch(() => {
+        if (!openedId) return;
+        closeBook(path, openedId, undefined, SESSION_CLIENT_ID).catch(() => {
           // 閉じるときのエラーは無視する
         });
       };
@@ -119,9 +122,9 @@ export function useBookSession(ctxRef: React.RefObject<BookSessionContext>) {
         ctx.annotations.close();
         const previousPath = ctx.book.bookPath;
         const previousOpenId = ctx.book.bookInfo?.open_id;
-        if (previousPath && previousPath !== path) {
+        if (previousPath && previousPath !== path && previousOpenId) {
           try {
-            await closeBook(previousPath, previousOpenId);
+            await closeBook(previousPath, previousOpenId, undefined, SESSION_CLIENT_ID);
           } catch {
             // 閉じるときのエラーは無視する
           }
@@ -138,7 +141,7 @@ export function useBookSession(ctxRef: React.RefObject<BookSessionContext>) {
         ctx.setIframes([]);
 
         // 書誌と目次だけ。章はたどり着いたときに取る
-        const bookInfo = await openBook(path, seq);
+        const bookInfo = await openBook(path, seq, SESSION_CLIENT_ID);
         openedId = bookInfo.open_id;
         if (superseded()) return abandon();
 
@@ -213,7 +216,6 @@ export function useBookSession(ctxRef: React.RefObject<BookSessionContext>) {
           viewportWidth,
           viewportHeight,
         });
-        loadingPathRef.current = null;
 
         ctx.setPosition({ chapterIndex: 0, page: 0, totalPages: 1, settled: true });
         ctx.setNavState({ ...initialNavState, currentChapter: firstChapter });
@@ -223,7 +225,6 @@ export function useBookSession(ctxRef: React.RefObject<BookSessionContext>) {
         await ctx.showLocation(start?.chapterIndex ?? 0, start ? recordedPosition(start) : 0, true);
       } catch (err) {
         if (superseded()) return abandon();
-        loadingPathRef.current = null;
         ctx.setLoadingState({ isLoading: false, error: toReaderError(err) });
       }
     },
@@ -242,7 +243,6 @@ export function useBookSession(ctxRef: React.RefObject<BookSessionContext>) {
       ctx.invalidateLocation();
       const seq = ++nextSessionSeq;
       loadSeqRef.current = seq;
-      loadingPathRef.current = null;
       ctx.reading.closeBook();
       ctx.readingLog.closeBook();
       ctx.annotations.close();
@@ -260,9 +260,9 @@ export function useBookSession(ctxRef: React.RefObject<BookSessionContext>) {
 
       const path = ctx.book.bookPath;
       const openId = ctx.book.bookInfo?.open_id;
-      if (path) {
+      if (path && openId) {
         try {
-          await closeBook(path, openId, seq);
+          await closeBook(path, openId, seq, SESSION_CLIENT_ID);
         } catch {
           // 無視する
         }

@@ -26,7 +26,7 @@ mod window_state;
 mod zip_book;
 
 use annotations::BookAnnotations;
-use book::{BookStore, OpenBook};
+use book::{BookStore, ClientRequest, OpenBook};
 use epub::{ChapterContent, EpubBookInfo};
 use error::{CommandResult, UserError};
 use reading_state::{BookState, RecentBook};
@@ -194,6 +194,7 @@ fn take_pending_file(pending: State<PendingOpen>) -> Option<PendingFile> {
 #[tauri::command(async)]
 fn open_book(
     path: String,
+    client_id: Option<String>,
     request_seq: Option<u64>,
     state: State<BookStore>,
     tokens: State<resources::ResourceTokens>,
@@ -211,8 +212,12 @@ fn open_book(
     let resources = book.resources(&path);
     // 開いた本・リソース用トークン・検索テキストキャッシュの更新を 1 つのロック内で確定し、
     // 発行した open_id を返す。同じパスに対する古い要求が逆順に完了しても新しい本やトークンを
-    // 上書きしないように request_seq を照合する
-    book_info.open_id = state.register(path, book, resources, request_seq, &tokens, &texts)?;
+    // 上書きしないように (client_id, request_seq) を照合する
+    let request = request_seq.map(|seq| ClientRequest {
+        client_id: client_id.as_deref(),
+        seq,
+    });
+    book_info.open_id = state.register(path, book, resources, request, &tokens, &texts)?;
 
     Ok(book_info)
 }
@@ -687,12 +692,17 @@ fn get_licenses() -> licenses::Licenses {
 fn close_book(
     path: String,
     open_id: Option<u64>,
+    client_id: Option<String>,
     request_seq: Option<u64>,
     state: State<BookStore>,
     tokens: State<resources::ResourceTokens>,
     texts: State<search::ChapterTexts>,
 ) -> CommandResult<()> {
-    state.close(&path, open_id, request_seq, &tokens, &texts)?;
+    let request = request_seq.map(|seq| ClientRequest {
+        client_id: client_id.as_deref(),
+        seq,
+    });
+    state.close(&path, open_id, request, &tokens, &texts)?;
     Ok(())
 }
 
