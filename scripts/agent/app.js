@@ -178,6 +178,14 @@ export async function startApp(options = {}) {
     timeoutMs: options.timeoutMs ?? DEFAULT_START_TIMEOUT_MS,
     onProgress: options.onProgress,
   });
+  if (IS_WINDOWS) {
+    // 通常終了 (closeWindow) の後では親の tauri.js が先に終わり、子孫の Vite がポート 5173 に
+    // 取り残されることがある。stopApp から確実に止められるよう、待ち受けている PID を控えておく
+    writeState({
+      ...readState(),
+      devServerPids: listeningPidsWindows(DEV_SERVER_PORT),
+    });
+  }
   // 起動を確かめたつなぎは閉じずに持っておき、次の connectApp に渡す (readySession を参照)
   readySession = { port, session };
 
@@ -215,18 +223,30 @@ export async function stopApp() {
   trace("app-stop", { state, log: existsSync(LOG_FILE) ? readFileSync(LOG_FILE, "utf8") : "" });
   if (IS_WINDOWS) {
     // Windows にはプロセスグループが無い。taskkill /T で子孫 (cargo・Vite・アプリ) も一緒に
-    // 止める
-    try {
-      execFileSync("taskkill", ["/PID", String(state.pid), "/T", "/F"], { stdio: "ignore" });
-    } catch {
-      // もう終わっている
-    }
+    // 止める。通常終了の後で親の tauri.js がすでに終わっている場合は、控えておいた Vite の
+    // PID も直接止める
+    killTreeWindows(state.pid);
+    for (const devPid of state.devServerPids ?? []) killTreeWindows(devPid);
   } else {
     signalGroup(state.pid, "SIGTERM");
   }
   const deadline = Date.now() + 5_000;
-  while (isRunning(state.pid) && Date.now() < deadline) await sleep(100);
-  if (!IS_WINDOWS && isGroupAlive(state.pid)) signalGroup(state.pid, "SIGKILL");
+  while (Date.now() < deadline) {
+    const running = isRunning(state.pid);
+    const portFree = await isPortFree(DEV_SERVER_PORT);
+    if (!running && portFree) break;
+    if (IS_WINDOWS && !portFree) {
+      for (const devPid of listeningPidsWindows(DEV_SERVER_PORT)) killTreeWindows(devPid);
+    }
+    await sleep(100);
+  }
+  if (!IS_WINDOWS && isGroupAlive(state.pid)) {
+    signalGroup(state.pid, "SIGKILL");
+    const killDeadline = Date.now() + 2_000;
+    while ((isGroupAlive(state.pid) || !(await isPortFree(DEV_SERVER_PORT))) && Date.now() < killDeadline) {
+      await sleep(100);
+    }
+  }
   rmSync(STATE_FILE, { force: true });
   return true;
 }
@@ -771,6 +791,36 @@ function freePort() {
       server.close(() => resolve(port));
     });
   });
+}
+
+/** Windows で指定の TCP ポートを待ち受けているプロセスの PID (自分自身を除く) */
+function listeningPidsWindows(port) {
+  try {
+    const script = `Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess`;
+    const out = execFileSync("powershell", ["-NoProfile", "-Command", script], {
+      encoding: "utf8",
+      timeout: 5_000,
+    });
+    return [
+      ...new Set(
+        out
+          .split(/\r?\n/)
+          .map((line) => Number(line.trim()))
+          .filter((pid) => Number.isInteger(pid) && pid > 0 && pid !== process.pid),
+      ),
+    ];
+  } catch {
+    return [];
+  }
+}
+
+function killTreeWindows(pid) {
+  if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) return;
+  try {
+    execFileSync("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore" });
+  } catch {
+    // もう終わっている
+  }
 }
 
 /** Vite が使いうるローカルのアドレスのどれかで、ポートを待ち受けているものがあるか */
