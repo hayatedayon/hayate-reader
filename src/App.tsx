@@ -500,7 +500,8 @@ function App() {
   });
 
   const chrome = useChromeIdle(
-    hasBook && !isLoading && !anyPanelOpen && !noteTarget && !isHelpOpen && !isLicensesOpen && !menuOpen && !footnoteOpen
+    hasBook && !isLoading && !anyPanelOpen && !noteTarget && !isHelpOpen && !isLicensesOpen && !menuOpen && !footnoteOpen,
+    isFullscreen
   );
   const spine = book?.spine ?? NO_SPINE;
   const chapterLabel = useMemo(
@@ -510,8 +511,10 @@ function App() {
   // 読み上げが「フレーム」とだけ言わないよう、本文の枠に章の名前を付ける
   useIframeTitles(containerRef, chapterLabel || m.viewer.bookText);
 
+  const hideCursor = isFullscreen && hasBook && chrome.idle && !slider.isVisible && !zoomedImage;
+
   return (
-    <div className={`app${isDragging ? " dragging" : ""}${linkSelection.selection ? " link-selecting" : ""}${isFullscreen && hasBook ? " fullscreen-reading" : ""}`}>
+    <div className={`app${isDragging ? " dragging" : ""}${linkSelection.selection ? " link-selecting" : ""}${isFullscreen && hasBook ? " fullscreen-reading" : ""}${hideCursor ? " cursor-hidden" : ""}`}>
       <Toolbar
         title={title}
         author={authorLine}

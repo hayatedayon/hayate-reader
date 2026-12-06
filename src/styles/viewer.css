@@ -41,6 +41,12 @@
   .fullscreen-reading .nav-zone {
     z-index: 55;
   }
+
+  /* 全画面でポインタを動かしていない・キーで読み進めている間は、ページ上のカーソルも隠す */
+  .fullscreen-reading.cursor-hidden,
+  .fullscreen-reading.cursor-hidden * {
+    cursor: none !important;
+  }
 }
 
 /* ホバーの効果は付けない。読んでいる間は気が散る */

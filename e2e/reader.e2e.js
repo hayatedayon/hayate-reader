@@ -4434,6 +4434,10 @@ describe("fullscreen reading", () => {
       await waitFor(page, `document.querySelector('.toolbar.idle') !== null`);
       if (highContrast) {
         expect(await page.evaluate("getComputedStyle(document.querySelector('.toolbar')).opacity")).toBe("1");
+        expect(await page.evaluate("getComputedStyle(document.querySelector('.nav-zone-left')).cursor")).not.toBe("none");
+      } else {
+        expect(await page.evaluate("document.querySelector('.fullscreen-reading.cursor-hidden') !== null")).toBe(true);
+        expect(await page.evaluate("getComputedStyle(document.querySelector('.nav-zone-left')).cursor")).toBe("none");
       }
       const screenshots = path.join(RUN_DIR, "screenshots");
       mkdirSync(screenshots, { recursive: true });
@@ -4441,6 +4445,8 @@ describe("fullscreen reading", () => {
 
       await page.evaluate(`window.dispatchEvent(new MouseEvent('mousemove'))`);
       await waitFor(page, `document.querySelector('.toolbar:not(.idle)') !== null`);
+      expect(await page.evaluate("document.querySelector('.cursor-hidden') === null")).toBe(true);
+      expect(await page.evaluate("getComputedStyle(document.querySelector('.nav-zone-left')).cursor")).toBe("w-resize");
       const height = await page.evaluate("document.querySelector('.epub-content').clientHeight");
       if (highContrast) expect(height).toBe(originalHeight);
       else expect(height).toBeGreaterThan(originalHeight);
@@ -4448,6 +4454,24 @@ describe("fullscreen reading", () => {
       await press(page, "Escape");
       await waitFor(page, `document.querySelector('.display-panel.open') === null`);
       expect(await page.evaluate(`document.querySelector('.fullscreen-reading') !== null`)).toBe(true);
+      await press(page, "Escape");
+      await waitFor(page, "document.querySelector('.fullscreen-reading') === null");
+
+      // ツールバーの全画面ボタンから入っても、ホバーやフォーカスが残らずキー送りでツールバーが隠れる
+      await page.evaluate(`(() => {
+        const header = document.querySelector('.toolbar');
+        const button = document.querySelector('.toolbar button[aria-keyshortcuts="F11"]');
+        header.dispatchEvent(new MouseEvent('mouseenter', { screenX: 1100, screenY: 40, clientX: 1100, clientY: 20 }));
+        button.focus();
+        button.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+      })()`);
+      await waitFor(page, "document.querySelector('.fullscreen-reading') !== null");
+      expect(await page.evaluate(`document.activeElement === document.querySelector('.toolbar button[aria-keyshortcuts="F11"]')`)).toBe(false);
+      await press(page, "ArrowRight", { selector: "body" });
+      await waitFor(page, "document.querySelector('.toolbar.idle') !== null");
+      if (!highContrast) {
+        expect(await page.evaluate("getComputedStyle(document.querySelector('.toolbar')).opacity")).toBe("0");
+      }
       await press(page, "Escape");
       await waitFor(page, "document.querySelector('.fullscreen-reading') === null");
     } finally {

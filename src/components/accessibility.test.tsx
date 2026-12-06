@@ -115,6 +115,50 @@ describe("the toolbar", () => {
     expect(byName(container, "Settings").getAttribute("aria-expanded")).toBe("true");
     expect(byName(container, "Settings").getAttribute("aria-controls")).toBe("settings-panel");
   });
+
+  it("blurs the fullscreen button on pointer click but keeps focus on keyboard activation", () => {
+    const onToggleFullscreen = vi.fn();
+    const container = toolbar({ onToggleFullscreen });
+    const button = byName(container, "Fullscreen");
+
+    button.focus();
+    act(() => {
+      button.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+    });
+    expect(onToggleFullscreen).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).not.toBe(button);
+
+    button.focus();
+    act(() => {
+      button.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0 }));
+    });
+    expect(onToggleFullscreen).toHaveBeenCalledTimes(2);
+    expect(document.activeElement).toBe(button);
+  });
+
+  it("ignores synthetic mousemove at the same screen coordinates and re-arms hover when the pointer moves", () => {
+    const onHoverChange = vi.fn();
+    const container = toolbar({ onHoverChange });
+    const header = container.querySelector("header")!;
+
+    act(() => {
+      header.dispatchEvent(new MouseEvent("mouseenter", { screenX: 1000, screenY: 40, clientX: 900, clientY: 20 }));
+    });
+    expect(onHoverChange).toHaveBeenLastCalledWith(true);
+    onHoverChange.mockClear();
+
+    // ウィンドウの全画面化で clientY だけ変わった合成 mousemove は無視する
+    act(() => {
+      header.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, screenX: 1000, screenY: 40, clientX: 1000, clientY: 40 }));
+    });
+    expect(onHoverChange).not.toHaveBeenCalled();
+
+    // 実際にポインタを動かしたときはホバーを戻す
+    act(() => {
+      header.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, screenX: 1004, screenY: 40, clientX: 1004, clientY: 40 }));
+    });
+    expect(onHoverChange).toHaveBeenCalledWith(true);
+  });
 });
 
 describe("the sidebar's tabs", () => {
