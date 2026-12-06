@@ -28,7 +28,7 @@ export interface RelayoutContext {
   showLocation: (index: number, page: StartPosition, force?: boolean, locate?: Locator) => Promise<void>;
   /** 組んでいる途中のビューが向かっている場所 (無ければ undefined) */
   pendingStart: () => StartPosition | undefined;
-  /** 章を読み込んでいる途中の行き先 (無ければ null) */
+  /** 章の読み込み中・描画待ちの行き先 (無ければ null) */
   loadingTarget: () => { index: number; start: StartPosition; locate?: Locator } | null;
   getReflowLayout: () => ReflowLayout | null;
   isScrollActive: () => boolean;
@@ -59,7 +59,7 @@ export function useRelayout(
     return textAnchor != null ? { fraction, textOffset: textAnchor } : { fraction };
   }, [ctxRef]);
 
-  /** 再レイアウトの基準にする行き先。章の読み込み中なら、古いページではなくその行き先を保つ */
+  /** 再レイアウトの基準にする行き先。章の読み込み中・描画待ちなら、古いページではなくその行き先を保つ */
   const relayoutTarget = useCallback(() => {
     const ctx = ctxRef.current;
     const loading = ctx.loadingTarget();
@@ -108,11 +108,11 @@ export function useRelayout(
         choiceKey(book.bookInfo.fingerprint ?? "", book.bookPath),
         mode === own.writingMode ? null : mode
       );
-      const start = currentStart();
+      const target = relayoutTarget();
       ctx.setBook({ ...book, ...chooseWritingMode(own, mode) });
-      void ctx.showLocation(ctx.position.chapterIndex, start, true);
+      void ctx.showLocation(target.index, target.start, true, target.locate);
     },
-    [ctxRef, currentStart]
+    [ctxRef, relayoutTarget]
   );
 
   // 組み直しても、見開きの先頭ではなく、開いていたページを基準にする。

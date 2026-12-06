@@ -6,6 +6,7 @@ import type { ChapterContent, EpubBookInfo } from "../types/epub";
 import { useChapterDisplay, type ChapterDisplayContext } from "./useChapterDisplay";
 import { useRelayout, type RelayoutContext } from "./useRelayout";
 import { parseStoredSettings } from "./useTheme";
+import type { StartPosition } from "../reader/chapterPosition";
 
 function makeBookInfo(layout: "Reflowable" | "PrePaginated", chapters = 4): EpubBookInfo {
   return {
@@ -71,7 +72,12 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-function setup(options: { layout: "Reflowable" | "PrePaginated"; initialPosition: NavPosition; initialView: ChapterView }) {
+function setup(options: {
+  layout: "Reflowable" | "PrePaginated";
+  initialPosition: NavPosition;
+  initialView: ChapterView;
+  deferRender?: boolean;
+}) {
   const viewer = document.createElement("div");
   const container = document.createElement("div");
   viewer.append(container);
@@ -103,7 +109,8 @@ function setup(options: { layout: "Reflowable" | "PrePaginated"; initialPosition
     layoutKey: "layout-1",
     viewKey: "view-1200",
   };
-  let activeView: ChapterView | undefined = options.initialView;
+  const viewsByChapter = new Map<number, ChapterView>([[options.initialView.chapterIndex, options.initialView]]);
+  let pending: { view: ChapterView; startPage: StartPosition; show: (start: StartPosition) => void } | null = null;
   let scrollWanted = false;
   let scrollActive = false;
 
@@ -114,10 +121,16 @@ function setup(options: { layout: "Reflowable" | "PrePaginated"; initialPosition
   const scrollDestroy = vi.fn(() => {
     scrollActive = false;
   });
+  const builtViews: ChapterView[] = [];
   const buildView = vi.fn((chapters: ChapterContent[], range: { start: number; count: number; fixed: boolean }, layout: ReflowLayout) => {
     const view = makeView(range.start, range.fixed ? "fixed" : "reflow", layout.viewKey, range.count);
     view.chapter = chapters[0];
-    activeView = view;
+    if (options.deferRender) {
+      view.ready = false;
+      view.totalPages = 4;
+    }
+    viewsByChapter.set(range.start, view);
+    builtViews.push(view);
     return view;
   });
   const showCalls: Array<{ index: number; start: unknown; force?: boolean; locate?: Locator }> = [];
@@ -149,14 +162,31 @@ function setup(options: { layout: "Reflowable" | "PrePaginated"; initialPosition
       paintHighlights: vi.fn(),
       views: {
         getReflowLayout: () => currentLayout,
-        dropStale: vi.fn(),
-        readyView: (start) => (activeView && activeView.chapterIndex === start && activeView.viewKey === currentLayout.viewKey ? activeView : undefined),
-        viewAt: (start) => (activeView && activeView.chapterIndex === start ? activeView : undefined),
+        dropStale: vi.fn((layout: ReflowLayout, fresh: boolean) => {
+          for (const [key, view] of viewsByChapter) {
+            if (fresh || view.viewKey !== layout.viewKey) {
+              viewsByChapter.delete(key);
+              if (pending?.view === view) pending = null;
+            }
+          }
+        }),
+        readyView: (start) => {
+          const view = viewsByChapter.get(start);
+          return view?.ready && view.viewKey === currentLayout.viewKey ? view : undefined;
+        },
+        viewAt: (start) => viewsByChapter.get(start),
         buildView,
         prerenderNeighbours: vi.fn(),
         swapIn: vi.fn(),
-        setPending: vi.fn(),
-        clearPending: vi.fn(),
+        setPending: vi.fn((view: ChapterView, startPage: StartPosition, show: (start: StartPosition) => void) => {
+          pending = { view, startPage, show };
+          view.onReady = () => {
+            if (pending?.view === view) show(pending.startPage);
+          };
+        }),
+        clearPending: vi.fn(() => {
+          pending = null;
+        }),
       },
       pageZoom: { show: vi.fn(), clear: vi.fn() },
       scroll: {
@@ -192,11 +222,11 @@ function setup(options: { layout: "Reflowable" | "PrePaginated"; initialPosition
           showCalls.push({ index, start, force, locate });
           return display.showLocation(index, start, force, locate);
         },
-        pendingStart: () => undefined,
+        pendingStart: () => pending?.startPage,
         loadingTarget: display.loadingTarget,
         getReflowLayout: () => currentLayout,
         isScrollActive: () => scrollActive,
-        viewAt: (start) => (activeView && activeView.chapterIndex === start ? activeView : undefined),
+        viewAt: (start) => viewsByChapter.get(start),
         prerenderNeighbours: vi.fn(),
       } satisfies RelayoutContext,
     };
@@ -212,6 +242,11 @@ function setup(options: { layout: "Reflowable" | "PrePaginated"; initialPosition
     loadChapter,
     scrollShow,
     showCalls,
+    builtViews,
+    finishRender: (view: ChapterView) => {
+      view.ready = true;
+      view.onReady?.();
+    },
     setScrollWanted: (wanted: boolean) => {
       scrollWanted = wanted;
     },
@@ -368,4 +403,77 @@ it("preserves an active in-flight target and its locator across a resize", async
   await moveToB;
   await Promise.resolve();
   expect(ctx.display().loadingTarget()).toBeNull();
+});
+
+it("preserves locate when a resize happens after chapter fetch while waiting for the view to render", async () => {
+  const ctx = setup({
+    layout: "Reflowable",
+    initialPosition: { chapterIndex: 0, page: 0, totalPages: 2, settled: true },
+    initialView: makeView(0, "reflow", "view-1200"),
+    deferRender: true,
+  });
+  ctx.loadChapter.mockImplementation((_path, index) =>
+    Promise.resolve({ id: String(index), href: `ch${index}.xhtml`, content: `<p>ch ${index}</p>` })
+  );
+
+  const locate: Locator = vi.fn(() => 2);
+  await ctx.display().showLocation(1, 0, false, locate);
+
+  // 本文取得後でもビューが描画完了して到達位置を適用するまで移動先と locate を保持する
+  expect(ctx.builtViews).toHaveLength(1);
+  expect(ctx.position()).toMatchObject({ chapterIndex: 1, settled: false });
+  expect(ctx.display().loadingTarget()).toEqual({ index: 1, start: 0, locate });
+
+  // 描画完了前にリサイズしても locate が引き継がれて再描画される
+  ctx.resize(1100, 800);
+  await vi.advanceTimersByTimeAsync(250);
+  expect(ctx.showCalls).toHaveLength(1);
+  expect(ctx.showCalls[0]).toEqual({ index: 1, start: 0, force: true, locate });
+  expect(ctx.builtViews).toHaveLength(2);
+  expect(ctx.display().loadingTarget()).toEqual({ index: 1, start: 0, locate });
+
+  // 新しいビューの描画が完了すると locate が適用され、保持していた移動先は消える
+  ctx.finishRender(ctx.builtViews[1]);
+  expect(locate).toHaveBeenCalledTimes(1);
+  expect(ctx.position()).toMatchObject({ chapterIndex: 1, page: 2, totalPages: 4, settled: true });
+  expect(ctx.display().loadingTarget()).toBeNull();
+
+  // 適用後のリサイズでは locate を再利用せず、現在位置から組み直す
+  ctx.resize(1000, 800);
+  await vi.advanceTimersByTimeAsync(250);
+  expect(ctx.showCalls).toHaveLength(2);
+  expect(ctx.showCalls[1].index).toBe(1);
+  expect(ctx.showCalls[1].locate).toBeUndefined();
+});
+
+it("does not revive a cancelled pending view or its locate on resize", async () => {
+  const ctx = setup({
+    layout: "Reflowable",
+    initialPosition: { chapterIndex: 0, page: 0, totalPages: 2, settled: true },
+    initialView: makeView(0, "reflow", "view-1200"),
+    deferRender: true,
+  });
+  ctx.loadChapter.mockImplementation((_path, index) =>
+    Promise.resolve({ id: String(index), href: `ch${index}.xhtml`, content: `<p>ch ${index}</p>` })
+  );
+
+  const locate: Locator = vi.fn(() => 2);
+  await ctx.display().showLocation(1, 0, false, locate);
+  const cancelledView = ctx.builtViews[0];
+  expect(ctx.display().loadingTarget()).toEqual({ index: 1, start: 0, locate });
+
+  // 描画待ちの間に元の章 0 を選び直す (用意済みのビューで即座に表示される)
+  await ctx.display().showLocation(0, 0);
+  expect(ctx.display().loadingTarget()).toBeNull();
+  expect(ctx.position()).toMatchObject({ chapterIndex: 0, settled: true });
+
+  // 古いビューの描画完了が後から届いても無視され、リサイズでも章 0 に留まる
+  ctx.finishRender(cancelledView);
+  expect(locate).not.toHaveBeenCalled();
+
+  ctx.resize(1100, 800);
+  await vi.advanceTimersByTimeAsync(250);
+  expect(ctx.showCalls).toHaveLength(1);
+  expect(ctx.showCalls[0].index).toBe(0);
+  expect(ctx.showCalls[0].locate).toBeUndefined();
 });

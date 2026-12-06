@@ -95,8 +95,9 @@ export function useChapterDisplay(ctxRef: React.RefObject<ChapterDisplayContext>
    */
   const startAnchorRef = useRef<{ seq: number; locate: Locator } | null>(null);
   /**
-   * 章の読み込みを待っている間の行き先。読み込みの途中でリサイズや設定変更による再レイアウトが
-   * 走っても、古いページへ引き戻さずにこの行き先で組み直す。
+   * 移動先のビューが画面に適用されるまで保持する行き先 (章の読み込み中およびビューの
+   * 描画待ちの間)。途中でリサイズや設定変更による再レイアウトが走っても、古いページや
+   * 章の先頭へ戻らずにこの行き先と `locate` を保って組み直す。
    */
   const loadingTargetRef = useRef<{ index: number; start: StartPosition; locate?: Locator } | null>(null);
 
@@ -104,9 +105,10 @@ export function useChapterDisplay(ctxRef: React.RefObject<ChapterDisplayContext>
   const invalidate = useCallback(() => {
     locationSeqRef.current += 1;
     loadingTargetRef.current = null;
+    startAnchorRef.current = null;
   }, []);
 
-  /** 章の読み込みを待っている途中の行き先 (無ければ null) */
+  /** 読み込み中・描画待ちの行き先 (無ければ null) */
   const loadingTarget = useCallback(() => loadingTargetRef.current, []);
 
   /**
@@ -121,6 +123,7 @@ export function useChapterDisplay(ctxRef: React.RefObject<ChapterDisplayContext>
       const { writingMode } = ctx.book;
       const anchor = startAnchorRef.current;
       startAnchorRef.current = null;
+      loadingTargetRef.current = null;
       let startPage = view.kind === "reflow" ? resolvePosition(start, view.totalPages) : 0;
       if (view.kind === "reflow" && typeof start === "object" && start.textOffset !== undefined) {
         startPage = pageOfTextOffset(view.iframes[0], start.textOffset, writingMode) ?? startPage;
@@ -205,7 +208,10 @@ export function useChapterDisplay(ctxRef: React.RefObject<ChapterDisplayContext>
       const { views } = ctx;
       const layout = views.getReflowLayout();
       const book = ctx.book;
-      if (!layout || !book.bookInfo) return;
+      if (!layout || !book.bookInfo) {
+        loadingTargetRef.current = null;
+        return;
+      }
       const { containerHeight, textPaneWidth, layoutKey, textPanes } = layout;
 
       // iframe はすべてビューのもの。古いものを手放す
@@ -343,7 +349,6 @@ export function useChapterDisplay(ctxRef: React.RefObject<ChapterDisplayContext>
 
         // 読み込んでいる間に新しい移動が始まった。そちらに譲る
         if (seq !== locationSeqRef.current) return;
-        loadingTargetRef.current = null;
 
         // navState (ページ番号・スライダー) は、ビューの本当の位置が分かってから
         // renderChapter が更新する。仮の位置では更新しない
@@ -353,6 +358,7 @@ export function useChapterDisplay(ctxRef: React.RefObject<ChapterDisplayContext>
         // 画面のページは元の場所のまま。何も起きなかった理由を知らせる
         if (seq === locationSeqRef.current && ctx.book.bookPath === book.bookPath) {
           loadingTargetRef.current = null;
+          startAnchorRef.current = null;
           ctx.setChapterError({ error: toReaderError(err), chapterIndex: index, page, locate });
         }
       }
