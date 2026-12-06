@@ -204,21 +204,24 @@ export const fitViewportToPixels = (
 
 /**
  * `index` を含む見開きになるスパインの項目を決める。page-spread-left・
- * right のはっきりしたプロパティが勝つ。無ければ最初の項目 (表紙) を 1 枚にし、残りを (1,2)・
- * (3,4)… と組にする。ずらしたときは (0,1)・(2,3)… と組にする。
+ * right のはっきりしたプロパティが勝つ (利用者がページ送りの向きを逆にしたときは左右も反転する)。
+ * 無ければ最初の項目 (表紙) を 1 枚にし、残りを (1,2)・(3,4)… と組にする。ずらしたときは (0,1)・(2,3)… と組にする。
  */
 export const getFixedSpreadRange = (
   spine: SpineItem[],
   index: number,
   pageDirection: PageDirection,
   isFixed: (i: number) => boolean,
-  shifted = false
+  shifted = false,
+  reversed = false
 ): SpreadRange => {
   const firstSide: PageSide = pageDirection === "rtl" ? "right" : "left";
   const secondSide: PageSide = pageDirection === "rtl" ? "left" : "right";
+  const flipSide = (side: PageSide): PageSide =>
+    !reversed ? side : side === "left" ? "right" : side === "right" ? "left" : side;
   // スパインの外の項目とリフローの項目は、組にならない
   const sideOf = (i: number): PageSide =>
-    i >= 0 && i < spine.length && isFixed(i) ? getPageSpread(spine[i].properties) : "center";
+    i >= 0 && i < spine.length && isFixed(i) ? flipSide(getPageSpread(spine[i].properties)) : "center";
 
   const single: SpreadRange = { start: index, count: 1 };
   const side = sideOf(index);

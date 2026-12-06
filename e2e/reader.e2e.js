@@ -4480,6 +4480,78 @@ describe("fullscreen reading", () => {
   });
 });
 
+describe("0.1.3 reading shortcuts and navigation", () => {
+  test("toggles spread with p, jumps by page number with Ctrl+G, steps search hits with n/N, and returns to recent books", async () => {
+    await open("horizontal");
+    await waitFor(page, "document.querySelectorAll('.epub-content [data-active-chapter-view] iframe').length >= 1");
+
+    // p キーで見開き / 1 ページを切り替えられる (単ページ表示にしてページ番号ジャンプも確かめる)
+    await openDisplay();
+    const initialSpread = await page.evaluate(
+      `document.querySelector('.spread-mode-switcher button:nth-child(2)').getAttribute('aria-pressed') === 'true'`
+    );
+    await press(page, "Escape");
+    await waitFor(page, "document.querySelector('.display-panel.open') === null");
+    await press(page, "p", { selector: "body" });
+    await openDisplay();
+    await waitFor(
+      page,
+      `document.querySelector('.spread-mode-switcher button:nth-child(2)').getAttribute('aria-pressed') === '${!initialSpread}'`
+    );
+    await press(page, "Escape");
+    await waitFor(page, "document.querySelector('.display-panel.open') === null");
+    // 単ページ表示になっていることを保証する
+    if (!initialSpread) {
+      await press(page, "p", { selector: "body" });
+    }
+    await waitFor(page, "document.querySelectorAll('.epub-content [data-active-chapter-view] iframe').length === 1");
+
+    // Ctrl+G でページ番号を直接入力してジャンプできる
+    const targetPage = Math.min(3, await totalPages());
+    await press(page, "g", { selector: "body", ctrl: true });
+    await waitFor(page, "document.querySelector('.page-jump-input') !== null");
+    await fill(page, ".page-jump-input", String(targetPage));
+    await page.evaluate(`document.querySelector('.page-jump-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))`);
+    await waitFor(page, "document.querySelector('.page-jump-input') === null");
+    await waitFor(page, `document.querySelector('.position-jump-button')?.textContent?.trim() === '${targetPage}'`);
+    if (initialSpread) {
+      await press(page, "p", { selector: "body" });
+    }
+
+    // 検索結果を n / N で次・前の一致へ移動できる
+    await press(page, "/", { selector: "body" });
+    await waitFor(page, "document.querySelector('.search-input') !== null");
+    await fill(page, ".search-input", "the");
+    await click(page, ".search-button");
+    await waitFor(page, "document.querySelectorAll('.search-hit').length >= 2");
+    await press(page, "Escape");
+    await waitFor(page, "document.querySelector('.sidebar.open') === null");
+    await press(page, "n", { selector: "body" });
+    await press(page, "n", { selector: "body" });
+    await press(page, "/", { selector: "body" });
+    await waitFor(page, "document.querySelector('.search-hit.active') !== null");
+    const activeIndexAfterNext = await page.evaluate(
+      `[...document.querySelectorAll('.search-hit')].findIndex((el) => el.classList.contains('active'))`
+    );
+    expect(activeIndexAfterNext).toBe(1);
+    await press(page, "Escape");
+    await waitFor(page, "document.querySelector('.sidebar.open') === null");
+    await press(page, "N", { selector: "body", shift: true });
+    await press(page, "/", { selector: "body" });
+    await waitFor(
+      page,
+      `[...document.querySelectorAll('.search-hit')].findIndex((el) => el.classList.contains('active')) === 0`
+    );
+    await press(page, "Escape");
+    await waitFor(page, "document.querySelector('.sidebar.open') === null");
+
+    // ツールバーのボタンで本を閉じて「最近読んだ本」画面に戻れる
+    await page.evaluate(`document.querySelector('.toolbar-left .toolbar-button')?.click()`);
+    await waitFor(page, "document.querySelector('.welcome-screen') !== null");
+    await waitFor(page, "document.querySelectorAll('.recent-item').length >= 1");
+  });
+});
+
 describe("overall", () => {
   test("a screenshot can be taken", async () => {
     const png = await page.screenshot();

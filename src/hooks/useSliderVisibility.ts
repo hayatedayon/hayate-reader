@@ -73,6 +73,10 @@ export function useSliderVisibility(enabled: boolean) {
 
   /** ポインタがスライダーそのものから離れたら、隠し始める。 */
   const hideAfterLeave = useCallback(() => hideAfter(LEAVE_DELAY_MS), [hideAfter]);
+  const hide = useCallback(() => {
+    cancelHide();
+    setIsVisible(false);
+  }, [cancelHide]);
 
-  return { isVisible, show, hideAfterLeave };
+  return { isVisible: enabled && isVisible, show, hide, hideAfterLeave };
 }

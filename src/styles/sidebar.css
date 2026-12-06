@@ -232,10 +232,39 @@
   font-size: 14px;
 }
 
-.search-summary {
+.search-summary-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   padding: 0 16px 8px;
+}
+
+.search-summary {
   color: var(--text-secondary);
   font-size: 13px;
+}
+
+.search-step-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.search-step-button {
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-small);
+  background-color: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+}
+
+.search-step-button:hover {
+  background-color: var(--bg-secondary);
 }
 
 .search-results {
@@ -257,8 +286,13 @@
   line-height: 1.5;
 }
 
-.search-hit:hover {
+.search-hit:hover,
+.search-hit.active {
   background-color: var(--bg-secondary);
+}
+
+.search-hit.active {
+  box-shadow: inset 3px 0 0 var(--accent-color);
 }
 
 .search-hit-section {

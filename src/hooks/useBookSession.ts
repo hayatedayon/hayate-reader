@@ -136,7 +136,7 @@ export function useBookSession(ctxRef: React.RefObject<BookSessionContext>) {
         const { layout, spread, viewport_width: viewportWidth, viewport_height: viewportHeight } = bookInfo.metadata;
         const shiftAvailable = canShiftFixedSpread(bookInfo.spine, layout);
         const viewChoosable = canChooseFixedView(bookInfo.spine, layout);
-        const canChangePageDirection = layout === "PrePaginated" && /\.(?:cbz|zip)$/i.test(path);
+        const canChangePageDirection = layout === "PrePaginated";
         // 本が書いていなければ空のまま。画面が、表示している言語で「無題」にあたる言葉を
         // 出す
         const { title, author } = bookInfo.metadata;

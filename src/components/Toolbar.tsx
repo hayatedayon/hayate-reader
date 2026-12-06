@@ -14,6 +14,7 @@ import { useI18n } from "../i18n/useI18n";
 interface ToolbarProps {
   title: string;
   author: string;
+  onCloseBook?: () => void;
   onOpenFile: () => void;
   onToggleToc: () => void;
   onOpenSearch: () => void;
@@ -44,6 +45,7 @@ interface ToolbarProps {
 export const Toolbar = memo(function Toolbar({
   title,
   author,
+  onCloseBook,
   onOpenFile,
   onToggleToc,
   onOpenSearch,
@@ -97,6 +99,20 @@ export const Toolbar = memo(function Toolbar({
       }}
     >
       <div className="toolbar-left">
+        {/* 本を開いているとき、最初の画面 (最近読んだ本) へ戻る */}
+        {hasBook && onCloseBook && (
+          <button
+            className="toolbar-button icon-only"
+            onClick={onCloseBook}
+            title={m.toolbar.closeBook}
+            aria-label={m.toolbar.closeBook}
+          >
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M3 10.5L12 3l9 7.5" />
+              <path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5" />
+            </svg>
+          </button>
+        )}
         {/* 本の無い最初の画面では、画面の真ん中の「ファイルを開く」が同じことをする */}
         {hasBook && (
           <button
