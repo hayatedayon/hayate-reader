@@ -164,7 +164,7 @@ export function useReadingLog(onSaveFailed: (error: ReaderError) => void = ignor
 
   /** 本を追い始める。`status` は、その本の記録の状態 (src/api.ts の openBookRecords が読んだもの) */
   const openBook = useCallback(
-    (book: OpenedBook, status: { finishes: number; restarted: boolean } | null | undefined) => {
+    (book: OpenedBook, status: { finishes: number; restarted: boolean; lastFinishDay?: string | null } | null | undefined) => {
       stop();
       const tracker = startTracking(status);
       sessionRef.current = {
@@ -194,12 +194,13 @@ export function useReadingLog(onSaveFailed: (error: ReaderError) => void = ignor
     (progress: number, finished: boolean) => {
       const s = sessionRef.current;
       if (!s) return;
-      const result = observePosition(s.tracker, progress, finished);
+      const now = new Date();
+      const day = localDay(now);
+      const result = observePosition(s.tracker, progress, finished, day);
       s.tracker = result.tracker;
       if (result.counted) {
-        const now = new Date();
         dayNow(s);
-        s.finishes.push({ at: now.toISOString(), day: localDay(now) });
+        s.finishes.push({ at: now.toISOString(), day });
         // 読み終えたことは、貯めずにすぐ書く
         flush();
       } else if (hasPending(s)) {

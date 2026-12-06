@@ -25,7 +25,7 @@
 //
 // 形は shared-format/reading-log.json、規則の見本は shared-format/vectors/reading-log.json。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -122,11 +122,14 @@ pub struct Delta {
 }
 
 /// 本を開いたときに画面が知っておく、その本の記録の状態
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
     pub finishes: usize,
     pub restarted: bool,
+    /// 最後に読み終えたローカルの日付 (`YYYY-MM-DD`)。同じ日の再読は数えない
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_finish_day: Option<String>,
 }
 
 /// `YYYY-MM-DD` で、暦にある日付か。年は 1970〜9999
@@ -162,6 +165,12 @@ fn file_path(dir: &Path) -> PathBuf {
     dir.join(FILE_NAME)
 }
 
+/// 同じ日付 (`day`) の読み終えた記録は最も古い 1 件だけを残す (`at` 昇順に並んだ前提)
+fn dedup_finishes_by_day(finishes: &mut Vec<Finish>) {
+    let mut seen = HashSet::new();
+    finishes.retain(|finish| seen.insert(finish.day.clone()));
+}
+
 /// ファイルから読んだものを、こちらのものでありえないものを除いて直す
 fn clean(file: &mut LogFile) {
     file.books.retain(|key, book| {
@@ -176,6 +185,7 @@ fn clean(file: &mut LogFile) {
             finish.at = clamp_text(std::mem::take(&mut finish.at), 64);
         }
         book.finishes.sort_by(|a, b| a.at.cmp(&b.at));
+        dedup_finishes_by_day(&mut book.finishes);
         book.finishes.truncate(MAX_FINISHES);
         book.days.retain(|day, _| is_day(day));
         for day in book.days.values_mut() {
@@ -199,13 +209,19 @@ pub fn status(dir: &Path, fingerprint: &str) -> Status {
         .map(|book| Status {
             finishes: book.finishes.len(),
             restarted: book.restarted,
+            last_finish_day: book
+                .finishes
+                .iter()
+                .map(|finish| finish.day.as_str())
+                .max()
+                .map(str::to_string),
         })
         .unwrap_or_default()
 }
 
-/// この前に送った後で増えた分を、記録に足す。時間は足し、読み終えた日は同じ日時のものを
-/// 重ねない。何も書くことが無い (指紋が無い、増えていない) ときは何もしない。ファイルが
-/// 大きさの上限を超えるときは失敗し、何も落とさない
+/// この前に送った後で増えた分を、記録に足す。時間は足し、読み終えた日は同じ日付のものを
+/// 重ねない (1 冊につき 1 日 1 回まで)。何も書くことが無い (指紋が無い、増えていない) ときは
+/// 何もしない。ファイルが大きさの上限を超えるときは失敗し、何も落とさない
 pub fn add(dir: &Path, delta: Delta) -> std::io::Result<bool> {
     add_within(dir, delta, MAX_FILE_BYTES)
 }
@@ -218,11 +234,16 @@ fn add_within(dir: &Path, delta: Delta, max_bytes: u64) -> std::io::Result<bool>
     let seconds = delta.seconds.min(MAX_DELTA_SECONDS);
     let chars = delta.chars.min(MAX_DELTA_CHARS);
     let has_time = (seconds > 0 || chars > 0) && is_day(&delta.day);
-    let finishes: Vec<Finish> = delta
+    let mut finishes: Vec<Finish> = delta
         .finishes
         .into_iter()
         .filter(|finish| is_day(&finish.day))
+        .map(|mut finish| {
+            finish.at = clamp_text(finish.at, 64);
+            finish
+        })
         .collect();
+    finishes.sort_by(|a, b| a.at.cmp(&b.at));
     if !has_time && finishes.is_empty() && delta.restarted.is_none() {
         return Ok(false);
     }
@@ -249,9 +270,13 @@ fn add_within(dir: &Path, delta: Delta, max_bytes: u64) -> std::io::Result<bool>
         day.seconds = (day.seconds + seconds).min(MAX_DAY_SECONDS);
         day.chars = (day.chars + chars).min(MAX_DAY_CHARS);
     }
-    for mut finish in finishes {
-        finish.at = clamp_text(finish.at, 64);
-        if book.finishes.len() < MAX_FINISHES && !book.finishes.contains(&finish) {
+    for finish in finishes {
+        if book.finishes.len() < MAX_FINISHES
+            && !book
+                .finishes
+                .iter()
+                .any(|existing| existing.day == finish.day)
+        {
             book.finishes.push(finish);
             // 読み終えたら、次の読み通しはまだ始まっていない
             book.restarted = false;
@@ -411,7 +436,7 @@ mod tests {
         d.finishes = vec![
             finish("2026-01-05T10:00:00.000Z", "2026-01-05"),
             finish("2026-01-02T10:00:00.000Z", "2026-01-02"),
-            finish("2026-01-05T10:00:00.000Z", "2026-01-05"),
+            finish("2026-01-05T12:00:00.000Z", "2026-01-05"),
             finish("2026-01-09T10:00:00.000Z", "not a day"),
         ];
         d.restarted = Some(false);
@@ -428,9 +453,16 @@ mod tests {
             status(dir.path(), FP),
             Status {
                 finishes: 2,
-                restarted: false
+                restarted: false,
+                last_finish_day: Some("2026-01-05".into()),
             }
         );
+
+        // 同じ日付の追加の読了は保存されない
+        let mut same_day = delta(FP, "2026-01-05", 0, 0);
+        same_day.finishes = vec![finish("2026-01-05T18:00:00.000Z", "2026-01-05")];
+        assert!(!add(dir.path(), same_day).unwrap());
+        assert_eq!(read(dir.path()).books[FP].finishes.len(), 2);
 
         let mut again = delta(FP, "2026-01-05", 0, 0);
         again.restarted = Some(true);
@@ -439,10 +471,40 @@ mod tests {
             status(dir.path(), FP),
             Status {
                 finishes: 2,
-                restarted: true
+                restarted: true,
+                last_finish_day: Some("2026-01-05".into()),
             }
         );
         assert_eq!(status(dir.path(), FP2), Status::default());
+    }
+
+    #[test]
+    fn clean_collapses_existing_same_day_finishes_to_the_earliest() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            file_path(dir.path()),
+            format!(
+                r#"{{"version":1,"books":{{"{FP}":{{"title":"猫","finishes":[{{"at":"2026-03-01T14:00:00.000Z","day":"2026-03-01"}},{{"at":"2026-03-01T09:00:00.000Z","day":"2026-03-01"}},{{"at":"2026-03-02T01:00:00.000Z","day":"2026-03-02"}}]}}}}}}"#
+            ),
+        )
+        .unwrap();
+        assert_eq!(
+            status(dir.path(), FP),
+            Status {
+                finishes: 2,
+                restarted: false,
+                last_finish_day: Some("2026-03-02".into()),
+            }
+        );
+        // 次の書き込み時に重複も整理されて保存される
+        add(dir.path(), delta(FP, "2026-03-02", 60, 0)).unwrap();
+        assert_eq!(
+            read(dir.path()).books[FP].finishes,
+            vec![
+                finish("2026-03-01T09:00:00.000Z", "2026-03-01"),
+                finish("2026-03-02T01:00:00.000Z", "2026-03-02"),
+            ]
+        );
     }
 
     #[test]

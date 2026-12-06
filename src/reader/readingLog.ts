@@ -17,10 +17,11 @@
 // 「読み終えた」の判定は `finished` (./readingState.ts の `isFinished`) と同じ。ただし最後のページと
 // 前のページを行き来するたびに `finished` は入れ替わるので、そのたびには数えない。同じ読み通しは
 // 1 回で、最後に読み終えた後に、本の前半 (`RESTART_BELOW`) へ戻ったときだけ、次に最後へ着いたら
-// 新しい 1 回として数える。この「前半へ戻った」は記録に残す (`restarted`)。閉じて開き直しても
-// 変わらないため。読み終えたことのない本は、最初に最後へ着いたときに数える。保存してある読書位置
-// の `finished` は、一度立てたら下ろさない値 (./readingState.ts の `withPosition`) なので使わず、
-// 画面が今測った値を使う。
+// 新しい 1 回として数える。さらに同じ日付 (`day`) のうちは 1 冊につき 1 回までとし、同日に
+// 先頭と末尾を行き来しても重複して数えない。この「前半へ戻った」は記録に残す (`restarted`)。
+// 閉じて開き直しても変わらないため。読み終えたことのない本は、最初に最後へ着いたときに数える。
+// 保存してある読書位置の `finished` は、一度立てたら下ろさない値 (./readingState.ts の
+// `withPosition`) なので使わず、画面が今測った値を使う。
 //
 // ## 日付
 //
@@ -77,6 +78,8 @@ export function localDay(date: Date): string {
 export interface FinishTracker {
   /** 記録にある読み終えた回の数 */
   finishes: number;
+  /** 最後に読み終えたローカルの日付 (`YYYY-MM-DD`)。同じ日の再読は数えない */
+  lastFinishDay: string | null;
   /** 最後に読み終えた後で、前半へ戻ったか */
   restarted: boolean;
   /** 前に測ったとき、最後に着いていたか (入れ替わりを見るため) */
@@ -84,26 +87,47 @@ export interface FinishTracker {
 }
 
 /** 本を開いたときの追い始め。`status` は Rust 側が記録から読んだもの */
-export function startTracking(status: { finishes: number; restarted: boolean } | null | undefined): FinishTracker {
-  return { finishes: status?.finishes ?? 0, restarted: status?.restarted ?? false, atEnd: false };
+export function startTracking(
+  status: { finishes: number; restarted: boolean; lastFinishDay?: string | null } | null | undefined
+): FinishTracker {
+  return {
+    finishes: status?.finishes ?? 0,
+    lastFinishDay: status?.lastFinishDay ?? null,
+    restarted: status?.restarted ?? false,
+    atEnd: false,
+  };
 }
 
 /**
  * 画面が今測った位置を見て、読み終えた回を数えるか決める。`counted` なら新しい 1 回。
  * `progress` は本のどのあたりか (0..1)、`finished` は最後のページに着いて、ページ数が確かか。
+ * `day` は今のローカルの日付 (`YYYY-MM-DD`) で、同じ日にすでに読み終えていれば数えない。
  */
 export function observePosition(
   tracker: FinishTracker,
   progress: number,
-  finished: boolean
+  finished: boolean,
+  day?: string
 ): { tracker: FinishTracker; counted: boolean } {
   // まだ読み終えたことのない本は、最初に最後へ着いたときに数えるので、前半へ戻ったかは要らない
   const restarted =
     tracker.finishes > 0 && (tracker.restarted || (Number.isFinite(progress) && progress < RESTART_BELOW));
   const arrived = finished && !tracker.atEnd;
+  const alreadyFinishedToday = day !== undefined && tracker.lastFinishDay === day;
+  if (arrived && alreadyFinishedToday) {
+    return { tracker: { ...tracker, restarted: false, atEnd: true }, counted: false };
+  }
   const counted = arrived && (tracker.finishes === 0 || restarted);
   if (counted) {
-    return { tracker: { finishes: tracker.finishes + 1, restarted: false, atEnd: true }, counted };
+    return {
+      tracker: {
+        finishes: tracker.finishes + 1,
+        lastFinishDay: day ?? tracker.lastFinishDay,
+        restarted: false,
+        atEnd: true,
+      },
+      counted,
+    };
   }
   return { tracker: { ...tracker, restarted, atEnd: finished }, counted };
 }

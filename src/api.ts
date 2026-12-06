@@ -26,7 +26,7 @@ export interface BookRecords {
   /** しおり・メモ・マーカー。無ければ null */
   annotations: BookAnnotations | null;
   /** 読書の記録の状態 (reading_log.rs の Status)。読み終えた回の数と、読み終えた後に前半へ戻ったか */
-  readingLog?: { finishes: number; restarted: boolean };
+  readingLog?: { finishes: number; restarted: boolean; lastFinishDay?: string };
 }
 
 /** 読書の記録に足す分 (reading_log.rs の Delta)。日付はその端末のローカルの日付 */
