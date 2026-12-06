@@ -45,6 +45,8 @@ When [Hayate Library](https://github.com/hayatedayon/hayate-library) opens a vol
 | <kbd>F11</kbd> | Toggle fullscreen |
 | <kbd>Esc</kbd> | Close an open panel, dialog, menu or enlarged picture. If there is nothing to close, exit fullscreen |
 
+The app version appears at the bottom of the settings panel. Click “Copy for report” to copy the app name, version, OS and CPU architecture together.
+
 The position slider shows how many pages of the chapter are left, and about how long the chapter and the book will take. Your reading speed is learnt from how long each page stays on screen and how much text it holds, so the estimate gets closer the more you read (until then it assumes 500 characters a minute).
 
 ### Reading position, bookmarks, notes and highlights

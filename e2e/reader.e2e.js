@@ -11,6 +11,7 @@
 // アプリをビルドするので数分かかる。app.js で起動したものがあれば先に止める。
 //
 // テストは 1 つのアプリを共有し、上から順に動く。1 つだけでは通らないことがある。
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
@@ -522,7 +523,57 @@ afterAll(async () => {
   await stopApp();
 });
 
+// WebKitGTK はインスペクタからの読み取りを拒むため、OS 側から読む。
+// GTK の Python バインディングがない環境では、表示とコピー通知までを確かめる。
+function readReportClipboard() {
+  const options = { encoding: "utf8", timeout: 5000 };
+  const result = process.platform === "win32"
+    ? spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "Get-Clipboard -Raw"], options)
+    : spawnSync("python3", ["-c", [
+      "import sys",
+      "try:",
+      "    import gi",
+      "    gi.require_version('Gtk', '3.0')",
+      "    from gi.repository import Gtk, Gdk",
+      "except (ImportError, ValueError):",
+      "    sys.exit(77)",
+      "text = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).wait_for_text()",
+      "sys.stdout.write(text or '')",
+    ].join("\n")], options);
+  if (result.error?.code === "ENOENT" || result.status === 77) return null;
+  if (result.error || result.status !== 0) throw result.error ?? new Error(result.stderr);
+  // Get-Clipboard を実行した PowerShell 自身が付ける改行を一つ除く。
+  return process.platform === "win32" ? result.stdout.replace(/\r?\n$/, "") : result.stdout;
+}
+
 describe("start", () => {
+  test("shows the build version in settings and copies the report line", async () => {
+    const { version } = JSON.parse(readFileSync(new URL("../src-tauri/tauri.conf.json", import.meta.url), "utf8"));
+    const label = `Hayate Reader ${version}`;
+    await click(page, SETTINGS_BUTTON);
+    try {
+      await waitFor(page, `document.querySelector('.settings-panel.open .settings-version span')?.textContent === ${js(label)}`);
+      await click(page, ".settings-version button");
+      await waitFor(page, "document.querySelector('.notice-banner[role=status]') !== null");
+      const clipboard = readReportClipboard();
+      if (clipboard === null) {
+        console.warn("Cannot read the OS clipboard here. The report format is covered by the Rust unit test.");
+        return;
+      }
+      const [app, os, arch] = clipboard.split(" / ");
+      const expectedArch = process.env.HAYATE_TARGET?.startsWith("i686-")
+        ? "x86"
+        : ({ x64: "x86_64", ia32: "x86", arm64: "aarch64" }[process.arch] ?? process.arch);
+      expect(clipboard.split(" / ")).toHaveLength(3);
+      expect(app).toBe(label);
+      expect(os).toMatch(process.platform === "win32" ? /^Windows(?: [\d.]+)?$/ : /^Linux(?: \([^\r\n]+\))?$/);
+      expect(arch).toBe(expectedArch);
+    } finally {
+      await page.evaluate("document.querySelector('.notice-banner button')?.click()");
+      await click(page, ".settings-panel .close-button");
+    }
+  }, 30_000);
+
   test.skipIf(process.platform !== "linux")("restores the single WebKitGTK history item at startup", () => {
     const log = readFileSync(path.join(RUN_DIR, "app.log"), "utf8");
     expect(log.match(/Restored the single webview history item/g)).toEqual(["Restored the single webview history item"]);

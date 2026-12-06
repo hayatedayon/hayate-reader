@@ -113,3 +113,14 @@
   flex-wrap: wrap;
   gap: 8px;
 }
+
+.settings-version {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-version .secondary-button {
+  width: auto;
+}

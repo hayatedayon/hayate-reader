@@ -260,5 +260,14 @@ export function getLicenses(): Promise<Licenses> {
   return invoke<Licenses>("get_licenses");
 }
 
+export interface VersionInfo {
+  label: string;
+  report: string;
+}
+
+export function getVersionInfo(): Promise<VersionInfo> {
+  return invoke<VersionInfo>("get_version_info");
+}
+
 /** 裏で行う同期フォルダへの書き出し。null は成功、エラーは端末への保存後の同期の失敗。 */
 export const SYNC_SAVE_RESULT_EVENT = "records-sync-result";

@@ -22,6 +22,7 @@ mod shared_file;
 #[cfg(test)]
 mod shared_format;
 mod sync;
+mod version_report;
 mod window_state;
 mod zip_book;
 
@@ -36,6 +37,20 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::ipc::Channel;
 use tauri::{Emitter, Manager, State};
+
+#[derive(serde::Serialize)]
+struct VersionInfo {
+    label: String,
+    report: String,
+}
+
+#[tauri::command]
+async fn get_version_info(app: tauri::AppHandle) -> CommandResult<VersionInfo> {
+    let label = format!("Hayate Reader {}", app.package_info().version);
+    let report =
+        version_report::report_line(&label, &version_report::os_name(), std::env::consts::ARCH);
+    Ok(VersionInfo { label, report })
+}
 
 /// 最初の画面が一度に求められる本の最大の数
 const MAX_RECENT_BOOKS: usize = 24;
@@ -985,6 +1000,7 @@ pub fn run() {
             set_book_writing_mode,
             set_book_spread_shift,
             get_licenses,
+            get_version_info,
             arm_close_guard,
             finish_close
         ])

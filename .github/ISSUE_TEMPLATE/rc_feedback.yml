@@ -11,6 +11,9 @@ body:
     id: version
     attributes:
       label: 試した版 / Version tested
+      description: |
+        設定パネルのいちばん下でバージョンを確認し、「報告用にコピー」でコピーした情報をこの欄に貼り付けられます。
+        Find the version at the bottom of the settings panel, then click “Copy for report” and paste the result here.
       placeholder: "0.2.0-rc.1"
     validations:
       required: true

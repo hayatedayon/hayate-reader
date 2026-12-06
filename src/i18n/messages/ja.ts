@@ -326,6 +326,7 @@ const ja = {
     showRubyDescription: "消すと、ルビのぶん行の間が詰まります。読んでいる位置は変わりません。",
     keyboardHelp: "キーボード操作の一覧",
     licenses: "ライセンス",
+    copyForReport: "報告用にコピー",
     /** ふだんは畳んでおく設定のまとまり */
     advanced: "詳細設定",
     prerenderAhead: "先読みページ数",

@@ -681,6 +681,7 @@ function App() {
         onPrerenderAheadChange={setPrerenderAhead}
         onShowKeyboardHelp={openHelp}
         onShowLicenses={openLicenses}
+        onCopyText={copyText}
       />
 
       <Viewer
