@@ -86,14 +86,14 @@ export interface Licenses {
 
 // ---- 本 ----
 
-/** 本を開き、書誌と目次を返す (章の中身は返さない) */
-export function openBook(path: string): Promise<EpubBookInfo> {
-  return invoke<EpubBookInfo>("open_book", { path });
+/** 本を開き、書誌と目次を返す (章の中身は返さない)。`requestSeq` で逆順完了の上書きを防ぐ */
+export function openBook(path: string, requestSeq?: number): Promise<EpubBookInfo> {
+  return invoke<EpubBookInfo>("open_book", { path, requestSeq });
 }
 
 /** 本を閉じて、Rust 側が持っているものを放す。`openId` を渡すとその世代の本だけを閉じる */
-export function closeBook(path: string, openId?: number): Promise<void> {
-  return invoke<void>("close_book", { path, openId });
+export function closeBook(path: string, openId?: number, requestSeq?: number): Promise<void> {
+  return invoke<void>("close_book", { path, openId, requestSeq });
 }
 
 export function getChapter(path: string, index: number): Promise<ChapterContent> {

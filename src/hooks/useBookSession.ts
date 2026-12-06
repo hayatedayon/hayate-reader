@@ -72,6 +72,9 @@ export interface BookSessionContext {
   resetPageCounts: (key: string) => void;
 }
 
+/** Rust 側の `BookStore` と突き合わせる単調増加の要求番号 (再マウントをまたいでも戻らない) */
+let nextSessionSeq = 0;
+
 export function useBookSession(ctxRef: React.RefObject<BookSessionContext>) {
   /**
    * 本を開くたび (と閉じるとき) に増やす。開いている途中に別の本を開いた・閉じたら、前の
@@ -90,15 +93,17 @@ export function useBookSession(ctxRef: React.RefObject<BookSessionContext>) {
   const loadBook = useCallback(
     async (path: string, options: { bookmarkId?: string } = {}) => {
       const ctx = ctxRef.current;
-      const seq = ++loadSeqRef.current;
+      const seq = ++nextSessionSeq;
+      loadSeqRef.current = seq;
       loadingPathRef.current = path;
       const superseded = () => seq !== loadSeqRef.current;
       let openedId: number | undefined;
       /**
-       * やめた開き方が Rust 側で開いた本を閉じる。`open_id` があればその世代だけを閉じるため、
-       * 後から同じパスを開き直していても新しい本は閉じない
+       * やめた開き方が Rust 側で開いた本を閉じる。`open_id` が 0 なら Rust 側で古い要求として
+       * 登録をスキップ済みなので何もしない。`open_id` が正ならその世代だけを閉じる
        */
       const abandon = () => {
+        if (openedId === 0) return;
         if (openedId === undefined && (loadingPathRef.current === path || ctx.book.bookPath === path)) return;
         closeBook(path, openedId).catch(() => {
           // 閉じるときのエラーは無視する
@@ -133,7 +138,7 @@ export function useBookSession(ctxRef: React.RefObject<BookSessionContext>) {
         ctx.setIframes([]);
 
         // 書誌と目次だけ。章はたどり着いたときに取る
-        const bookInfo = await openBook(path);
+        const bookInfo = await openBook(path, seq);
         openedId = bookInfo.open_id;
         if (superseded()) return abandon();
 
@@ -235,7 +240,8 @@ export function useBookSession(ctxRef: React.RefObject<BookSessionContext>) {
       const ctx = ctxRef.current;
       // 待っている描画と移動、開いている途中の本を無効にする
       ctx.invalidateLocation();
-      const seq = ++loadSeqRef.current;
+      const seq = ++nextSessionSeq;
+      loadSeqRef.current = seq;
       loadingPathRef.current = null;
       ctx.reading.closeBook();
       ctx.readingLog.closeBook();
@@ -256,7 +262,7 @@ export function useBookSession(ctxRef: React.RefObject<BookSessionContext>) {
       const openId = ctx.book.bookInfo?.open_id;
       if (path) {
         try {
-          await closeBook(path, openId);
+          await closeBook(path, openId, seq);
         } catch {
           // 無視する
         }

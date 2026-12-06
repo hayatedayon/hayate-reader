@@ -24,56 +24,87 @@ struct OpenEntry {
     book: Arc<Mutex<OpenBook>>,
 }
 
+#[derive(Default)]
+struct BookStoreInner {
+    books: HashMap<String, OpenEntry>,
+    /// パスごとに最後に登録または明示終了を受け付けた画面側の要求番号。
+    /// 先に出した `open_book` が後から完了しても、新しい登録や終了を上書きさせない
+    latest_seq: HashMap<String, u64>,
+}
+
 /// アプリが開いている本。開いたときのパスごと。
 ///
 /// 本はそれぞれ自分のロックを持ち、マップのロックは本を 1 冊見つける間だけ持つ。章の
 /// 読み込み (展開し、画像を埋め込む) には時間がかかり、ほかの本を開いたり閉じたりするのを
-/// 待たせてはならない。また開いた回ごとの `open_id` を持ち、遅れて届いた古い `close_book` が
-/// 開き直した同じ本やリソース用トークンを消さないようにする。
+/// 待たせてはならない。また開いた回ごとの `open_id` と要求順 `request_seq` を持ち、遅れて
+/// 届いた古い `open_book` や `close_book` が新しい本やリソース用トークンを上書き・削除しない
+/// ようにする。
 #[derive(Default)]
 pub struct BookStore {
     next_id: AtomicU64,
-    books: Mutex<HashMap<String, OpenEntry>>,
+    inner: Mutex<BookStoreInner>,
 }
 
 impl BookStore {
     pub fn get(&self, path: &str) -> Result<Option<Arc<Mutex<OpenBook>>>, UserError> {
-        let books = self.books.lock().map_err(UserError::internal)?;
-        Ok(books.get(path).map(|entry| Arc::clone(&entry.book)))
+        let inner = self.inner.lock().map_err(UserError::internal)?;
+        Ok(inner.books.get(path).map(|entry| Arc::clone(&entry.book)))
     }
 
-    /// 開いた本を登録し、発行した `open_id` を返す。`tokens` / `texts` の更新も同じロックの
-    /// 内側で行い、遅れて届いた古い `close_book` と競合しないようにする
+    /// 開いた本を登録し、発行した `open_id` を返す。`request_seq` がすでに登録・終了された
+    /// 要求以下なら古い要求とみなして何も更新せず `0` を返す。`tokens` / `texts` の更新も
+    /// 同じロックの内側で行い、競合しないようにする
     pub fn register(
         &self,
         path: String,
         mut book: OpenBook,
         resources: Option<ArchiveResources>,
+        request_seq: Option<u64>,
         tokens: &ResourceTokens,
         texts: &ChapterTexts,
     ) -> Result<u64, UserError> {
-        let (open_id, previous) = {
-            let mut books = self.books.lock().map_err(UserError::internal)?;
-            let open_id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
-            texts.forget(&path);
-            match resources {
-                Some(served) => {
-                    let token = tokens
-                        .issue(&path, served)
-                        .ok_or_else(|| UserError::internal("resource tokens poisoned"))?;
-                    book.serve_resources_from(crate::resources::base_url(&token));
+        let outcome = {
+            let mut inner = self.inner.lock().map_err(UserError::internal)?;
+            if let Some(req) = request_seq {
+                if inner
+                    .latest_seq
+                    .get(&path)
+                    .is_some_and(|&latest| req <= latest)
+                {
+                    None
+                } else {
+                    inner.latest_seq.insert(path.clone(), req);
+                    Some(inner)
                 }
-                None => tokens.revoke(&path),
+            } else {
+                Some(inner)
             }
-            let previous = books.insert(
-                path,
-                OpenEntry {
-                    open_id,
-                    book: Arc::new(Mutex::new(book)),
-                },
-            );
-            (open_id, previous)
         };
+        let Some(mut inner) = outcome else {
+            // 古い要求の OpenBook / ArchiveResources はロック外で解放する
+            drop(resources);
+            drop(book);
+            return Ok(0);
+        };
+        let open_id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
+        texts.forget(&path);
+        match resources {
+            Some(served) => {
+                let token = tokens
+                    .issue(&path, served)
+                    .ok_or_else(|| UserError::internal("resource tokens poisoned"))?;
+                book.serve_resources_from(crate::resources::base_url(&token));
+            }
+            None => tokens.revoke(&path),
+        }
+        let previous = inner.books.insert(
+            path,
+            OpenEntry {
+                open_id,
+                book: Arc::new(Mutex::new(book)),
+            },
+        );
+        drop(inner);
         if previous.is_some() {
             drop(previous);
             crate::memory::release_when_idle();
@@ -82,25 +113,34 @@ impl BookStore {
     }
 
     /// `open_id` が指定されていれば、その世代の本だけを外す。すでに同じパスが開き直されて
-    /// 別の `open_id` になっていれば何もせず `false` を返す
+    /// 別の `open_id` になっていれば何もせず `false` を返す。`request_seq` があればそのパスの
+    /// 最新要求番号も進め、遅れて完了した古い `open_book` の登録も防ぐ
     pub fn close(
         &self,
         path: &str,
         open_id: Option<u64>,
+        request_seq: Option<u64>,
         tokens: &ResourceTokens,
         texts: &ChapterTexts,
     ) -> Result<bool, UserError> {
         let removed = {
-            let mut books = self.books.lock().map_err(UserError::internal)?;
+            let mut inner = self.inner.lock().map_err(UserError::internal)?;
+            if let Some(req) = request_seq {
+                let entry = inner.latest_seq.entry(path.to_string()).or_insert(0);
+                if req > *entry {
+                    *entry = req;
+                }
+            }
             if let Some(expected) = open_id {
-                if books
+                if inner
+                    .books
                     .get(path)
                     .is_none_or(|entry| entry.open_id != expected)
                 {
                     return Ok(false);
                 }
             }
-            let removed = books.remove(path);
+            let removed = inner.books.remove(path);
             tokens.revoke(path);
             texts.forget(path);
             removed
@@ -665,19 +705,21 @@ mod tests {
         let (_, book1) = OpenBook::open(&path).unwrap();
         let res1 = book1.resources(&path);
         let id1 = store
-            .register(path.clone(), book1, res1, &tokens, &texts)
+            .register(path.clone(), book1, res1, Some(1), &tokens, &texts)
             .unwrap();
 
         // 同じパスを 2 回目として開き直す (1 回目の close より先に到着したケース)
         let (_, book2) = OpenBook::open(&path).unwrap();
         let res2 = book2.resources(&path);
         let id2 = store
-            .register(path.clone(), book2, res2, &tokens, &texts)
+            .register(path.clone(), book2, res2, Some(2), &tokens, &texts)
             .unwrap();
         assert_ne!(id1, id2);
 
         // 遅れて届いた 1 回目の close は 2 回目の本もトークンも消さない
-        assert!(!store.close(&path, Some(id1), &tokens, &texts).unwrap());
+        assert!(!store
+            .close(&path, Some(id1), None, &tokens, &texts)
+            .unwrap());
         let active = store
             .get(&path)
             .unwrap()
@@ -703,9 +745,83 @@ mod tests {
         assert_eq!(resp.status(), tauri::http::StatusCode::OK);
 
         // 2 回目の open_id による close は正しく本とトークンを閉じる
-        assert!(store.close(&path, Some(id2), &tokens, &texts).unwrap());
+        assert!(store
+            .close(&path, Some(id2), Some(3), &tokens, &texts)
+            .unwrap());
         assert!(store.get(&path).unwrap().is_none());
         let resp_after = crate::resources::respond(&tokens, &req);
         assert_eq!(resp_after.status(), tauri::http::StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn an_out_of_order_open_does_not_overwrite_or_evict_a_newer_open() {
+        let file = comic(&[("1.png", png(100, 150)), ("2.png", png(100, 150))], None);
+        let path = file.path().to_str().unwrap().to_string();
+        let store = BookStore::default();
+        let tokens = ResourceTokens::default();
+        let texts = ChapterTexts::default();
+
+        // 先に出した要求 (seq = 1) より後に、新しい要求 (seq = 2) が先に登録を完了する
+        let (_, newer_book) = OpenBook::open(&path).unwrap();
+        let newer_res = newer_book.resources(&path);
+        let newer_id = store
+            .register(
+                path.clone(),
+                newer_book,
+                newer_res,
+                Some(2),
+                &tokens,
+                &texts,
+            )
+            .unwrap();
+        assert!(newer_id > 0);
+
+        let active_before = store.get(&path).unwrap().unwrap();
+        let chapter_before = active_before.lock().unwrap().load_chapter(0).unwrap();
+
+        // 遅れて到着した古い要求 (seq = 1) は登録されず 0 を返し、新しい本もトークンも壊さない
+        let (_, older_book) = OpenBook::open(&path).unwrap();
+        let older_res = older_book.resources(&path);
+        let older_id = store
+            .register(
+                path.clone(),
+                older_book,
+                older_res,
+                Some(1),
+                &tokens,
+                &texts,
+            )
+            .unwrap();
+        assert_eq!(older_id, 0);
+
+        // 仮に古い側が open_id = 0 で close を呼んでも新しい本は消えない
+        assert!(!store
+            .close(&path, Some(older_id), None, &tokens, &texts)
+            .unwrap());
+        let active_after = store.get(&path).unwrap().expect("newer book must remain");
+        let chapter_after = active_after.lock().unwrap().load_chapter(0).unwrap();
+        assert_eq!(chapter_before.content, chapter_after.content);
+
+        let prefix = if cfg!(any(windows, target_os = "android")) {
+            "http://book-resource.localhost/"
+        } else {
+            "book-resource://localhost/"
+        };
+        let url_path = chapter_after
+            .content
+            .split_once(prefix)
+            .unwrap()
+            .1
+            .split('"')
+            .next()
+            .unwrap();
+        let req = tauri::http::Request::builder()
+            .uri(format!("http://book-resource.localhost/{url_path}"))
+            .body(Vec::new())
+            .unwrap();
+        assert_eq!(
+            crate::resources::respond(&tokens, &req).status(),
+            tauri::http::StatusCode::OK
+        );
     }
 }

@@ -6,15 +6,15 @@ import type { BookSessionContext } from "./useBookSession";
 import type { ChapterContent, EpubBookInfo } from "../types/epub";
 
 const api = {
-  openBook: vi.fn<(path: string) => Promise<EpubBookInfo>>(),
-  closeBook: vi.fn<(path: string, openId?: number) => Promise<void>>(),
+  openBook: vi.fn<(path: string, requestSeq?: number) => Promise<EpubBookInfo>>(),
+  closeBook: vi.fn<(path: string, openId?: number, requestSeq?: number) => Promise<void>>(),
   getChapter: vi.fn<(path: string, index: number) => Promise<ChapterContent>>(),
   openBookRecords: vi.fn(),
 };
 
 vi.mock("../api", () => ({
-  openBook: (path: string) => api.openBook(path),
-  closeBook: (path: string, openId?: number) => api.closeBook(path, openId),
+  openBook: (path: string, requestSeq?: number) => api.openBook(path, requestSeq),
+  closeBook: (path: string, openId?: number, requestSeq?: number) => api.closeBook(path, openId, requestSeq),
   getChapter: (path: string, index: number) => api.getChapter(path, index),
   openBookRecords: (opened: unknown) => api.openBookRecords(opened),
 }));
@@ -198,7 +198,7 @@ describe("useBookSession", () => {
       closed = await result.current.cleanup(seq);
     });
     expect(closed).toBe(true);
-    expect(api.closeBook).toHaveBeenCalledWith("/old.epub", 1);
+    expect(api.closeBook).toHaveBeenCalledWith("/old.epub", 1, expect.any(Number));
     expect(ctxRef.current.book).toEqual(initialBookState);
   });
 
@@ -219,7 +219,7 @@ describe("useBookSession", () => {
     await act(async () => {
       cleanupDone = result.current.cleanup(seqBeforeClose);
     });
-    expect(api.closeBook).toHaveBeenCalledWith("/same.epub", 1);
+    expect(api.closeBook).toHaveBeenCalledWith("/same.epub", 1, expect.any(Number));
 
     await act(async () => {
       await result.current.loadBook("/same.epub");
@@ -232,6 +232,43 @@ describe("useBookSession", () => {
       closed = await cleanupDone;
     });
     expect(closed).toBe(false);
+    expect(ctxRef.current.book.bookInfo?.open_id).toBe(2);
+  });
+
+  it("passes monotonic requestSeq to openBook and skips closeBook when an out-of-order open was rejected (open_id === 0)", async () => {
+    let finishFirstOpen!: (info: EpubBookInfo) => void;
+    api.openBook
+      .mockImplementationOnce(
+        () =>
+          new Promise<EpubBookInfo>((resolve) => {
+            finishFirstOpen = resolve;
+          })
+      )
+      .mockResolvedValueOnce(makeBookInfo("/same.epub", 2));
+
+    const { ctxRef } = makeContext("");
+    const { result } = renderHook(() => useBookSession(ctxRef));
+
+    let firstLoad!: Promise<void>;
+    await act(async () => {
+      firstLoad = result.current.loadBook("/same.epub");
+    });
+    await act(async () => {
+      await result.current.loadBook("/same.epub");
+    });
+    const firstSeq = api.openBook.mock.calls[0][1];
+    const secondSeq = api.openBook.mock.calls[1][1];
+    expect(typeof firstSeq).toBe("number");
+    expect(typeof secondSeq).toBe("number");
+    expect(secondSeq!).toBeGreaterThan(firstSeq!);
+    expect(ctxRef.current.book.bookInfo?.open_id).toBe(2);
+
+    api.closeBook.mockClear();
+    await act(async () => {
+      finishFirstOpen(makeBookInfo("/same.epub", 0));
+      await firstLoad;
+    });
+    expect(api.closeBook).not.toHaveBeenCalled();
     expect(ctxRef.current.book.bookInfo?.open_id).toBe(2);
   });
 });

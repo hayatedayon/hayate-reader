@@ -194,6 +194,7 @@ fn take_pending_file(pending: State<PendingOpen>) -> Option<PendingFile> {
 #[tauri::command(async)]
 fn open_book(
     path: String,
+    request_seq: Option<u64>,
     state: State<BookStore>,
     tokens: State<resources::ResourceTokens>,
     texts: State<search::ChapterTexts>,
@@ -209,9 +210,9 @@ fn open_book(
     // 確認できた挿絵だけを返す (単独の `.txt` にトークンは出さない)。
     let resources = book.resources(&path);
     // 開いた本・リソース用トークン・検索テキストキャッシュの更新を 1 つのロック内で確定し、
-    // 発行した open_id を返す。同じパスを開き直した直後に古い close_book が届いても
-    // 新しい本を閉じないようにするため
-    book_info.open_id = state.register(path, book, resources, &tokens, &texts)?;
+    // 発行した open_id を返す。同じパスに対する古い要求が逆順に完了しても新しい本やトークンを
+    // 上書きしないように request_seq を照合する
+    book_info.open_id = state.register(path, book, resources, request_seq, &tokens, &texts)?;
 
     Ok(book_info)
 }
@@ -686,11 +687,12 @@ fn get_licenses() -> licenses::Licenses {
 fn close_book(
     path: String,
     open_id: Option<u64>,
+    request_seq: Option<u64>,
     state: State<BookStore>,
     tokens: State<resources::ResourceTokens>,
     texts: State<search::ChapterTexts>,
 ) -> CommandResult<()> {
-    state.close(&path, open_id, &tokens, &texts)?;
+    state.close(&path, open_id, request_seq, &tokens, &texts)?;
     Ok(())
 }
 
