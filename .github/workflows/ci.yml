@@ -262,6 +262,8 @@ jobs:
           name: e2e-log-${{ matrix.name }}
           path: |
             .agent-run/app.log
+            .agent-run/app-logs/
+            .agent-run/e2e-events.jsonl
             .agent-run/screenshots/
           include-hidden-files: true
           if-no-files-found: ignore

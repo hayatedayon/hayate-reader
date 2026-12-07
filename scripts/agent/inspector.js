@@ -16,6 +16,7 @@
 // macOS の WKWebView には、アプリの外のスクリプトが使える口が無い。
 
 import { appendFileSync } from "node:fs";
+import { logE2e } from "./e2e-log.js";
 /** 指定したときだけ、接続と命令の時刻を残す。評価した文字やページの中身は記録しない。 */
 export function trace(event, extra = {}) {
   if (process.env.HAYATE_INSPECTOR_TRACE) appendFileSync(process.env.HAYATE_INSPECTOR_TRACE,
@@ -101,7 +102,10 @@ export class Session {
     this.#ws = ws;
     this.#protocol = protocol;
     ws.addEventListener("open", () => trace("open", { url: ws.url }));
-    ws.addEventListener("close", () => trace("closed", { url: ws.url }));
+    ws.addEventListener("close", ({ code }) => {
+      trace("closed", { url: ws.url });
+      logE2e("inspector-socket-closed", { endpoint: ws.url, code });
+    });
     this.ready = new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         trace("ready-timeout", { url: ws.url });
@@ -322,7 +326,10 @@ export class Session {
     if (this.#closing) return this.#closing;
     // evaluate の後片付け (releaseObjectGroup) なども応答を受け取ってから閉じる。
     // WebSocket の close だけを待つと、その応答が次の接続へ届き、ページの名乗りを失う。
-    this.#closing = this.#drainAndClose();
+    logE2e("inspector-disconnect-start", { endpoint: this.#ws.url, pendingCalls: this.#calls.size });
+    this.#closing = this.#drainAndClose().finally(() => {
+      logE2e("inspector-disconnect-end", { endpoint: this.#ws.url });
+    });
     return this.#closing;
   }
 
