@@ -226,12 +226,14 @@ npm run screenshots                           # README の docs/*.png を撮り�
 - 画面は React の API（`react` から import）で書き、動かすのは Preact 11（`vite.config.ts` の `@preact/preset-vite` が `react`・`react-dom` を `preact/compat` に差し替える。テストも同じ）。型は `@types/react` で検査する。`preact/compat` に無い React 19 の API（`use`・`useActionState`・`useOptimistic`・関数コンポーネントの `ref` を props で受けるなど）は使わず、`ref` は `forwardRef` で渡す。`react-hooks` と `react-refresh` の ESLint ルールが有効。`useCallback` の依存配列を握りつぶさない。
 - テストは Rust が各モジュールの `#[cfg(test)]`（EPUB のひな形は `epub/testing.rs` に集約）、画面が `src/**/*.test.{ts,tsx}`（`reader/`・`hooks/`・`components/`・`i18n/`・`theme/`）。変更に合わせて追加・更新する。ページ分割やレイアウトに関わる関数は `src/reader/` の純関数として切り出してテストする。DOM が要るテストはファイルの先頭に `// @vitest-environment jsdom` を書く（jsdom は組まないので、箱の大きさ・`caretRangeFromPoint`・`elementFromPoint` はテストの中で決める）。hooks とコンポーネントは `src/testing/render.tsx` の `renderHook`・`renderComponent` で描き、Rust のコマンドは `vi.mock("../api")` で置き換える。`src/api.test.ts` が、`api.ts` の呼ぶコマンドの名前と引数を `lib.rs` の `generate_handler!` と照らす（`api.ts` に関数を足したら、そのテストでも呼ぶ）。
 - Node.js 26 以上（`.node-version` も 26）、Rust 1.96（`Cargo.toml` の `rust-version` と CI の msrv ジョブを揃える）。
-- 日本語の文書（`README.md`・`CONTRIBUTING.md`・`docs/*.md`・紹介のページの文言など）を書く・直すときは [tsuzuri](https://github.com/MaryCache/tsuzuri)（スキル）で行う。新しく書く文章は「書く」、既存の文章の直しは「人の文を読む」の手順に従う。文をまとめて書いてから記録せず、一文ずつ執筆意図を先に決める。言い回しの硬さは読み手で決める（README のような利用者向けは「読める」「使える」のような平易な言い方、仕様や手順は正確さを優先。一律に「〜することができる」「使用できる」にそろえない）。言い回しの推敲（yomiyasu）は tsuzuri の手順の中で行い、yomiyasu だけで済ませない。tsuzuri の記録（`*.tsuzuri/`）はコミットしない。英語の文書は、日本語版の内容に合わせる。
-- `main` に入るコミット（作業ブランチをまとめたものと、`main` に直接積むもの）のメッセージは、リポジトリの外のフォルダに置いた下書きのファイル（例: `commit-msg.md`）を tsuzuri で書いて使い、tsuzuri がその隣に作る記録（`commit-msg.md.tsuzuri/`）もリポジトリの外に残す。
-- 作業ブランチの途中のコミット（後でまとめるもの）のメッセージは、tsuzuri で書かなくてよい。
+- 日本語の文書（`README.md`・`CONTRIBUTING.md`・`docs/*.md`・紹介のページの文言など）を書く・直すときは [tsuzuri](https://github.com/MaryCache/tsuzuri)（スキル）で行う。新しく書く文章は「書く」、既存の文章の直しは「人の文を読む」の手順に従う。文をまとめて書いてから記録せず、一文ずつ執筆意図を先に決める。言い回しの硬さは読み手で決める（README のような利用者向けは「読める」「使える」のような平易な言い方、仕様や手順は正確さを優先。一律に「〜することができる」「使用できる」にそろえない）。言い回しの推敲（yomiyasu）は tsuzuri の手順の中で行い、yomiyasu だけで済ませない。tsuzuri の記録（`*.tsuzuri/`）はコミットしない。
+- 英語の文書は日本語が固まってから書き、節・項目・条件をそろえ、両言語を同じ変更で更新する。突き合わせの手順は [リリースの手順](docs/RELEASING.md) の「英語の文書」に従う。
+- 利用者に見える変更を含む PR では、`README.md` と `README.en.md` の両方を更新する。
+- 開発の手順、アーキテクチャの図や表、CI のジョブの表は [CONTRIBUTING.md](CONTRIBUTING.md) に置く。
+- 構成、開発コマンド、CI のジョブを変えたら、[CONTRIBUTING.md](CONTRIBUTING.md) を更新する。
 
-## コミットと PR
+## リリースとコミット
 
-- [Conventional Commits](https://www.conventionalcommits.org/ja/v1.0.0/)（`feat:`・`fix:`・`docs:` …）。
-- 利用者に見える変更は `README.md` と `README.en.md` の**両方**を更新する。開発の手順・アーキテクチャの図と表・CI のジョブの表は `CONTRIBUTING.md` にある（README には置かない）。構成・コマンド・ジョブを変えたらそちらを直す。
-- バージョンを上げるときは `package.json`・`src-tauri/tauri.conf.json`・`src-tauri/Cargo.toml` の 3 か所を揃える（ずれているとリリースがビルド前に失敗する。`package-lock.json` と `src-tauri/Cargo.lock` の自分の版も合わせる）。プレリリースの印は `0.1.0-1` のように数字だけにする（Windows の MSI（WiX）は数字以外の印を受け付けない）。Hayate Library と同じ版にそろえる。
+- リリース、コミットメッセージ、リリースノートの作業の前に [リリースの手順](docs/RELEASING.md) を読む。
+- すべてのコミットメッセージを tsuzuri で書き、記録はリポジトリの外に残す。
+- プレリリースのタグは `vX.Y.Z-rc.N` とし、MSI・NSIS・deb・rpm インストーラは作らない。
