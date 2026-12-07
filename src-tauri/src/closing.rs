@@ -30,7 +30,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use tauri::{AppHandle, Emitter, ExitRequestApi, Manager, Runtime, WebviewWindow, WindowEvent};
+use tauri::{AppHandle, Emitter, ExitRequestApi, Manager, WebviewWindow, WindowEvent};
 
 /// メインのウィンドウのラベル (tauri.conf.json)
 const MAIN_WINDOW: &str = "main";
@@ -63,6 +63,8 @@ pub struct CloseGuard {
     /// 閉じてよい (次の閉じる要求は通す)
     confirmed: AtomicBool,
     close_requested: AtomicBool,
+    #[cfg(target_os = "linux")]
+    web_process_terminated: AtomicBool,
 }
 
 impl CloseGuard {
@@ -96,10 +98,15 @@ impl CloseGuard {
     pub fn confirm(&self) -> bool {
         self.waiting.load(Ordering::SeqCst) && !self.confirmed.swap(true, Ordering::SeqCst)
     }
+
+    #[cfg(target_os = "linux")]
+    fn take_web_process_termination(&self) -> bool {
+        !self.web_process_terminated.swap(true, Ordering::SeqCst)
+    }
 }
 
 /// ウィンドウの閉じる要求を `CloseGuard` に通す。
-pub fn watch<R: Runtime>(window: &WebviewWindow<R>) {
+pub fn watch(window: &WebviewWindow) {
     let watched = window.clone();
     window.on_window_event(move |event| match event {
         WindowEvent::CloseRequested { api, .. } => {
@@ -108,7 +115,7 @@ pub fn watch<R: Runtime>(window: &WebviewWindow<R>) {
                 log::info!(target: LOG_TARGET, "CloseRequested pid={}", std::process::id());
             }
             match guard.on_close_requested() {
-                Decision::Close => {}
+                Decision::Close => terminate_web_process(&watched),
                 Decision::Wait => api.prevent_close(),
                 Decision::Ask => {
                     api.prevent_close();
@@ -124,13 +131,17 @@ pub fn watch<R: Runtime>(window: &WebviewWindow<R>) {
 }
 
 /// アプリを終える要求 (`RunEvent::ExitRequested`) を `CloseGuard` に通す。
-pub fn on_exit_requested<R: Runtime>(app: &AppHandle<R>, api: &ExitRequestApi) {
+pub fn on_exit_requested(app: &AppHandle, api: &ExitRequestApi) {
     let window = app.get_webview_window(MAIN_WINDOW);
     match app
         .state::<CloseGuard>()
         .on_exit_requested(window.is_some())
     {
-        Decision::Close => {}
+        Decision::Close => {
+            if let Some(window) = window {
+                terminate_web_process(&window);
+            }
+        }
         Decision::Wait => api.prevent_exit(),
         Decision::Ask => {
             api.prevent_exit();
@@ -142,7 +153,7 @@ pub fn on_exit_requested<R: Runtime>(app: &AppHandle<R>, api: &ExitRequestApi) {
 }
 
 /// 画面に知らせ、時間切れの見張りを始める。
-fn ask<R: Runtime>(window: &WebviewWindow<R>) {
+fn ask(window: &WebviewWindow) {
     if let Err(err) = window.emit(EVENT, ()) {
         log::warn!("Could not ask the page to save before closing: {err}");
     }
@@ -155,16 +166,40 @@ fn ask<R: Runtime>(window: &WebviewWindow<R>) {
 
 /// 閉じてよいことにして、閉じる。2 度目以降は何もしない。閉じられなければ、アプリごと終える
 /// (終える要求を待っていたときに、終われなくならないように)。
-pub fn finish<R: Runtime>(window: &WebviewWindow<R>, page_replied: bool) {
+pub fn finish(window: &WebviewWindow, page_replied: bool) {
     if !window.state::<CloseGuard>().confirm() {
         return;
     }
     let outcome = if page_replied { "settled" } else { "timed out" };
     log::info!(target: LOG_TARGET, "Page save {outcome} pid={}", std::process::id());
     if window.close().is_err() {
+        terminate_web_process(window);
         window.app_handle().exit(0);
     }
 }
+
+/// Linux の WebKitGTK では、ウィンドウの破棄に伴う IPC 切断で `WebKitWebProcess` が
+/// `exit()` へ進み、Mesa `libgallium` の `atexit` 破棄処理の時点で `SkiaGPUWorker` 等の
+/// スレッドが残っていて、競合によりヒープ破壊 (`free(): corrupted unsorted chunks` / SIGABRT) を
+/// 起こすと見られる。`CloseGuard` が閉じてよいと判定した後（保存の書き切り後、時間切れ、
+/// または待たずに閉じる場合を含む）、ウィンドウを閉じる直前に Web プロセスを明示的に
+/// 終了させて `exit()` 経路を避ける。Reader は Web プロセス側に永続状態を持たない。
+#[cfg(target_os = "linux")]
+fn terminate_web_process(window: &WebviewWindow) {
+    use webkit2gtk::WebViewExt;
+
+    if !window.state::<CloseGuard>().take_web_process_termination() {
+        return;
+    }
+    if let Err(err) = window.with_webview(|webview| {
+        webview.inner().terminate_web_process();
+    }) {
+        log::warn!("Could not terminate the web process before closing: {err}");
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn terminate_web_process(_window: &WebviewWindow) {}
 
 #[cfg(test)]
 mod tests {
@@ -263,5 +298,13 @@ mod tests {
         guard.arm(true);
         guard.arm(false);
         assert_eq!(guard.on_close_requested(), Decision::Close);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn web_process_termination_runs_at_most_once() {
+        let guard = CloseGuard::default();
+        assert!(guard.take_web_process_termination());
+        assert!(!guard.take_web_process_termination());
     }
 }
