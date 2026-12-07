@@ -5,6 +5,7 @@ import { accessSync, closeSync, constants, mkdirSync, mkdtempSync, openSync } fr
 import { join, resolve } from "node:path";
 import net from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
+import { closeX11WindowForPid } from "../agent/app.js";
 import { connect } from "../agent/inspector.js";
 
 const [binary, cbz, epub, workDir, mode, ...extra] = process.argv.slice(2);
@@ -96,6 +97,21 @@ const observer = (kind) => {
   return true;
 };
 
+async function stopReader(child, exited, label) {
+  let method = "already exited";
+  if (child.exitCode === null && child.signalCode === null && child.pid) {
+    const sent = closeX11WindowForPid(child.pid);
+    const closed = sent && await Promise.race([
+      exited.then(() => true),
+      delay(10_000, false, { ref: false }),
+    ]);
+    method = closed ? "WM_DELETE_WINDOW" : "SIGTERM";
+    if (!closed) child.kill("SIGTERM");
+  }
+  const [code, signal] = await exited;
+  console.error(`${label}: ${method}, exit code=${code}, signal=${signal}`);
+}
+
 for (const [kind, book] of Object.entries(books)) {
   const measured = [];
   for (let i = 0; i <= repetitions; i++) {
@@ -105,6 +121,7 @@ for (const [kind, book] of Object.entries(books)) {
     const fd = openSync(root + "/app.log", "wx");
     const child = spawn(bin, [], { env, stdio: ["ignore", fd, fd] });
     const exited = once(child, "exit");
+    exited.catch(() => {});
     let session;
     try {
       session = await until(() => {
@@ -128,10 +145,12 @@ for (const [kind, book] of Object.entries(books)) {
       try {
         if (session) await session.close();
       } finally {
-        child.kill("SIGTERM");
-        closeSync(fd);
-        await exited.catch(() => {});
-        await delay(350);
+        try {
+          await stopReader(child, exited, `${kind}-${i}`);
+          await delay(350);
+        } finally {
+          closeSync(fd);
+        }
       }
     }
   }

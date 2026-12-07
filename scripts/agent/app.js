@@ -628,6 +628,7 @@ function hyprDispatch(argument) {
 const X11_CLOSE = `
 import ctypes, struct, sys
 title = sys.argv[1].encode()
+pid = int(sys.argv[2]) if len(sys.argv) > 2 else None
 x = ctypes.CDLL("libX11.so.6")
 c_ulong, c_void_p, c_int, c_uint = ctypes.c_ulong, ctypes.c_void_p, ctypes.c_int, ctypes.c_uint
 x.XOpenDisplay.restype = c_void_p
@@ -640,32 +641,72 @@ x.XFetchName.argtypes = [c_void_p, c_ulong, ctypes.POINTER(ctypes.c_char_p)]
 x.XQueryTree.argtypes = [c_void_p, c_ulong, ctypes.POINTER(c_ulong), ctypes.POINTER(c_ulong),
                          ctypes.POINTER(ctypes.POINTER(c_ulong)), ctypes.POINTER(c_uint)]
 x.XSendEvent.argtypes = [c_void_p, c_ulong, c_int, ctypes.c_long, c_void_p]
+x.XGetWindowProperty.argtypes = [c_void_p, c_ulong, c_ulong, ctypes.c_long, ctypes.c_long,
+                               c_int, c_ulong, ctypes.POINTER(c_ulong), ctypes.POINTER(c_int),
+                               ctypes.POINTER(c_ulong), ctypes.POINTER(c_ulong),
+                               ctypes.POINTER(c_void_p)]
+x.XFree.argtypes = [c_void_p]
 d = x.XOpenDisplay(None)
 if not d:
     sys.exit(2)
 delete = x.XInternAtom(d, b"WM_DELETE_WINDOW", 0)
 protocols = x.XInternAtom(d, b"WM_PROTOCOLS", 0)
+pid_atom = x.XInternAtom(d, b"_NET_WM_PID", 0)
+cardinal = 6  # XA_CARDINAL
 sent = 0
+def matches_pid(w):
+    if pid is None:
+        return True
+    kind, count, rest = c_ulong(), c_ulong(), c_ulong()
+    fmt, data = c_int(), c_void_p()
+    status = x.XGetWindowProperty(d, w, pid_atom, 0, 1, 0, cardinal, ctypes.byref(kind),
+                                  ctypes.byref(fmt), ctypes.byref(count), ctypes.byref(rest),
+                                  ctypes.byref(data))
+    try:
+        return (status == 0 and kind.value == cardinal and fmt.value == 32 and count.value == 1
+                and ctypes.cast(data, ctypes.POINTER(c_ulong))[0] == pid)
+    finally:
+        if data:
+            x.XFree(data)
+
 def walk(w):
     global sent
     name = ctypes.c_char_p()
-    if x.XFetchName(d, w, ctypes.byref(name)) and name.value and title in name.value:
+    if x.XFetchName(d, w, ctypes.byref(name)) and name.value and title in name.value and matches_pid(w):
         ev = ctypes.create_string_buffer(192)
         struct.pack_into("=i", ev, 0, 33)  # ClientMessage
         struct.pack_into("=QQi", ev, 32, w, protocols, 32)
         struct.pack_into("=qq", ev, 56, delete, 0)
         x.XSendEvent(d, w, 0, 0, ev)
         sent += 1
+    if name:
+        x.XFree(name)
     root, parent, kids, n = c_ulong(), c_ulong(), ctypes.POINTER(c_ulong)(), c_uint()
     if x.XQueryTree(d, w, ctypes.byref(root), ctypes.byref(parent), ctypes.byref(kids), ctypes.byref(n)):
         for i in range(n.value):
             walk(kids[i])
+        if kids:
+            x.XFree(kids)
 walk(x.XDefaultRootWindow(d))
-x.XFlush.argtypes = [c_void_p]
 x.XSync.argtypes = [c_void_p, c_int]
 x.XSync(d, 0)
 sys.exit(0 if sent else 1)
 `;
+
+function closeX11Window(pid) {
+  const target = pid === undefined ? [] : [String(pid)];
+  try {
+    execFileSync("python3", ["-c", X11_CLOSE, "Hayate Reader", ...target], { stdio: "ignore", timeout: 2_000 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** state.json を読まず、指定した Reader の PID に一致する X11 ウィンドウだけを閉じる。 */
+export function closeX11WindowForPid(pid) {
+  return Number.isInteger(pid) && pid > 0 && closeX11Window(pid);
+}
 
 /**
  * ウィンドウを、タイトルバーの閉じるボタンと同じように閉じる。`stopApp` はプロセスを止めるだけで
@@ -698,8 +739,7 @@ function requestWindowClose(state) {
       // Hyprland のウィンドウでなければ (仮想ディスプレイの上で動かしているなら) X11 で閉じる
       if (client) return hyprDispatch(`hl.dsp.window.close({ window = "pid:${client.pid}" })`) || hyprDispatch(`closewindow pid:${client.pid}`);
     }
-    execFileSync("python3", ["-c", X11_CLOSE, "Hayate Reader"], { stdio: "ignore" });
-    return true;
+    return closeX11Window();
   } catch {
     return false;
   }
