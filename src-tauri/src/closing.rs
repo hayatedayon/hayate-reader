@@ -37,6 +37,7 @@ const MAIN_WINDOW: &str = "main";
 
 /// 画面に閉じる要求を知らせるイベント。
 pub const EVENT: &str = "close-requested";
+pub const LOG_TARGET: &str = "reader_shutdown";
 
 /// 画面の応えを待つ最長の時間。普通は数 ms で応える。
 const TIMEOUT: Duration = Duration::from_millis(1500);
@@ -61,6 +62,7 @@ pub struct CloseGuard {
     waiting: AtomicBool,
     /// 閉じてよい (次の閉じる要求は通す)
     confirmed: AtomicBool,
+    close_requested: AtomicBool,
 }
 
 impl CloseGuard {
@@ -99,18 +101,25 @@ impl CloseGuard {
 /// ウィンドウの閉じる要求を `CloseGuard` に通す。
 pub fn watch<R: Runtime>(window: &WebviewWindow<R>) {
     let watched = window.clone();
-    window.on_window_event(move |event| {
-        let WindowEvent::CloseRequested { api, .. } = event else {
-            return;
-        };
-        match watched.state::<CloseGuard>().on_close_requested() {
-            Decision::Close => {}
-            Decision::Wait => api.prevent_close(),
-            Decision::Ask => {
-                api.prevent_close();
-                ask(&watched);
+    window.on_window_event(move |event| match event {
+        WindowEvent::CloseRequested { api, .. } => {
+            let guard = watched.state::<CloseGuard>();
+            if !guard.close_requested.swap(true, Ordering::SeqCst) {
+                log::info!(target: LOG_TARGET, "CloseRequested pid={}", std::process::id());
+            }
+            match guard.on_close_requested() {
+                Decision::Close => {}
+                Decision::Wait => api.prevent_close(),
+                Decision::Ask => {
+                    api.prevent_close();
+                    ask(&watched);
+                }
             }
         }
+        WindowEvent::Destroyed => {
+            log::info!(target: LOG_TARGET, "Window destroyed pid={}", std::process::id());
+        }
+        _ => {}
     });
 }
 
@@ -140,14 +149,19 @@ fn ask<R: Runtime>(window: &WebviewWindow<R>) {
     let timed_out = window.clone();
     std::thread::spawn(move || {
         std::thread::sleep(TIMEOUT);
-        finish(&timed_out);
+        finish(&timed_out, false);
     });
 }
 
 /// 閉じてよいことにして、閉じる。2 度目以降は何もしない。閉じられなければ、アプリごと終える
 /// (終える要求を待っていたときに、終われなくならないように)。
-pub fn finish<R: Runtime>(window: &WebviewWindow<R>) {
-    if window.state::<CloseGuard>().confirm() && window.close().is_err() {
+pub fn finish<R: Runtime>(window: &WebviewWindow<R>, page_replied: bool) {
+    if !window.state::<CloseGuard>().confirm() {
+        return;
+    }
+    let outcome = if page_replied { "settled" } else { "timed out" };
+    log::info!(target: LOG_TARGET, "Page save {outcome} pid={}", std::process::id());
+    if window.close().is_err() {
         window.app_handle().exit(0);
     }
 }

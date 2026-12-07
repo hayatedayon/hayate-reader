@@ -736,7 +736,7 @@ fn arm_close_guard(armed: bool, guard: State<closing::CloseGuard>) {
 /// 画面が貯めた記録を書き終えた。閉じる要求を通して、ウィンドウを閉じる。
 #[tauri::command(async)]
 fn finish_close(window: tauri::WebviewWindow) {
-    closing::finish(&window);
+    closing::finish(&window, true);
 }
 
 /// タッチパッドでピンチすると、WebKitGTK がウィンドウ全体 (ツールバーもパネルもページも) を
@@ -1036,6 +1036,12 @@ pub fn run() {
                 #[cfg(target_os = "linux")]
                 let logger = logger.level_for(CHAPTER_FRAME_HISTORY_LOG, log::LevelFilter::Debug);
                 app.handle().plugin(logger.build())?;
+            } else {
+                let logger = tauri_plugin_log::Builder::default()
+                    .level(log::LevelFilter::Off)
+                    .level_for(closing::LOG_TARGET, log::LevelFilter::Info);
+                // ログの保存先が使えなくても Reader は起動する。
+                let _ = app.handle().plugin(logger.build());
             }
             if let Some(window) = app.get_webview_window("main") {
                 #[cfg(target_os = "linux")]
@@ -1071,6 +1077,9 @@ pub fn run() {
         // 画面に貯めた記録を書き切らせてから終える (closing.rs)
         if let tauri::RunEvent::ExitRequested { api, .. } = &event {
             closing::on_exit_requested(app_handle, api);
+        }
+        if matches!(&event, tauri::RunEvent::Exit) {
+            log::info!(target: closing::LOG_TARGET, "RunEvent::Exit pid={}", std::process::id());
         }
         // macOS は、ダブルクリックしたファイルを Apple イベントで届ける。起動するときにも、
         // すでに動いているときにも。
