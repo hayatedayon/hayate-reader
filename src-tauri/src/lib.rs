@@ -481,8 +481,13 @@ fn save_reading_state(
         entry.identifier.clone(),
         entry.fingerprint.clone(),
     );
-    reading_state::save(shared, entry)
-        .map_err(|err| UserError::saving(err, "stateNotSaved", "stateNotWritable"))?;
+    reading_state::save(shared, entry).map_err(|err| {
+        let error = UserError::saving(err, "stateNotSaved", "stateNotWritable");
+        if cfg!(debug_assertions) && error.code == "recordsNewerVersion" {
+            log::info!("Reading-state save refused: recordsNewerVersion");
+        }
+        error
+    })?;
     export_synced(app, shared, book.0, book.1, book.2);
     Ok(())
 }
