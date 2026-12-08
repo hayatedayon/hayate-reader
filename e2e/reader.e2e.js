@@ -380,6 +380,19 @@ async function closePanels() {
   await waitFor(page, `document.querySelector('.display-panel.open, .settings-panel.open, .sidebar.open') === null`);
 }
 
+/**
+ * 書字方向を切り替えた後、本文の組み直しが終わるまで待つ。`.viewer-container` のクラスは state からすぐ付くが、
+ * iframe の文書は非同期に組み直されるので、クラスだけを待つと古い向きの文書を測ったりクリックしたりする。
+ * 読み込み済みの文書がすべて切り替え先の向きになるまで待つ
+ */
+async function waitForWritingMode(mode) {
+  const css = mode === "vertical" ? "vertical-rl" : "horizontal-tb";
+  await waitFor(page, `document.querySelector('.viewer-container.${mode}') !== null && (() => {
+    const frames = ${READING_FRAMES}.filter(${CHAPTER_LOADED});
+    return frames.length > 0 && frames.every((f) => f.contentWindow.getComputedStyle(f.contentDocument.body).writingMode === '${css}');
+  })()`);
+}
+
 /** 「表示」のパネルで、1 ページか見開きを選び、組み直した文書が出るまで待つ */
 async function choosePages(button) {
   await openDisplay();
@@ -1924,7 +1937,7 @@ describe("Aozora Bunko notation", () => {
     expect(parseFloat(vertical.okuri[0])).toBeGreaterThan(0);
 
     await press(page, "v", { selector: "body" });
-    await waitFor(page, `document.querySelector('.viewer-container.horizontal') !== null`);
+    await waitForWritingMode("horizontal");
     await waitFor(page, inVisibleFrame(`doc.querySelector('.aozora-kaeri') !== null && win.getComputedStyle(doc.querySelector('#epub-content-wrapper')).writingMode === 'horizontal-tb'`));
     const horizontal = await page.evaluate(place);
     // 横書きは、どちらも字の下 (top が正) で、送り仮名のほうが右
@@ -1934,7 +1947,7 @@ describe("Aozora Bunko notation", () => {
     expect((await page.evaluate(marks)).every((mark) => mark.children === 0 && mark.advance === 0)).toBe(true);
     expect(await page.evaluate(READABLE_TEXT)).toContain("子曰、學而時習之、不亦説乎。");
     await press(page, "v", { selector: "body" });
-    await waitFor(page, `document.querySelector('.viewer-container.vertical') !== null`);
+    await waitForWritingMode("vertical");
   });
 
   test("a left ruby is set on the left (vertical) or below (horizontal) and is not counted, and a right ruby on the same characters stays", async () => {
@@ -1975,13 +1988,13 @@ describe("Aozora Bunko notation", () => {
     expect(await page.evaluate(READABLE_TEXT)).toContain("左だけの日本語と、右のルビがすでにある漢字（左は出さない）が、同じ行に並ぶ。");
 
     await press(page, "v", { selector: "body" });
-    await waitFor(page, `document.querySelector('.viewer-container.horizontal') !== null`);
+    await waitForWritingMode("horizontal");
     await waitFor(page, inVisibleFrame(`doc.querySelector('ruby.aozora-ruby-left') !== null && win.getComputedStyle(doc.querySelector('#epub-content-wrapper')).writingMode === 'horizontal-tb'`));
     const horizontal = await page.evaluate(rubies);
     for (const ruby of horizontal.filter((ruby) => ruby.left)) expect(ruby.dy).toBeGreaterThan(0);
     for (const ruby of horizontal.filter((ruby) => !ruby.left)) expect(ruby.dy).toBeLessThan(0);
     await press(page, "v", { selector: "body" });
-    await waitFor(page, `document.querySelector('.viewer-container.vertical') !== null`);
+    await waitForWritingMode("vertical");
   });
 
   test("a warichu is a half-size box of two lines inside the line, centred on it, and its characters are counted like any others", async () => {
@@ -2013,7 +2026,7 @@ describe("Aozora Bunko notation", () => {
     for (const horizontal of [false, true]) {
       if (horizontal) {
         await press(page, "v", { selector: "body" });
-        await waitFor(page, `document.querySelector('.viewer-container.horizontal') !== null`);
+        await waitForWritingMode("horizontal");
         await waitFor(page, inVisibleFrame(`doc.querySelector('.aozora-warichu') !== null && win.getComputedStyle(doc.querySelector('#epub-content-wrapper')).writingMode === 'horizontal-tb'`));
       }
       const box = await page.evaluate(boxes);
@@ -2029,7 +2042,7 @@ describe("Aozora Bunko notation", () => {
       expect(await page.evaluate(READABLE_TEXT)).toContain("\u3000本文甲乙丙丁戊己庚辛の続き。割り注の字は本文と同じく数える。");
     }
     await press(page, "v", { selector: "body" });
-    await waitFor(page, `document.querySelector('.viewer-container.vertical') !== null`);
+    await waitForWritingMode("vertical");
   });
 
   test("a frame block, a measure block and same-line and window headings are laid out in both directions without moving the line grid", async () => {
@@ -2083,7 +2096,7 @@ describe("Aozora Bunko notation", () => {
     for (const horizontal of [false, true]) {
       if (horizontal) {
         await press(page, "v", { selector: "body" });
-        await waitFor(page, `document.querySelector('.viewer-container.horizontal') !== null`);
+        await waitForWritingMode("horizontal");
         await waitFor(page, inVisibleFrame(`doc.querySelector('.aozora-frame') !== null && win.getComputedStyle(doc.querySelector('#epub-content-wrapper')).writingMode === 'horizontal-tb'`));
       }
       // 見出しの段落は 2 ページ目にあることがあるので、見出しの要素があるページまで進めて測る
@@ -2105,7 +2118,7 @@ describe("Aozora Bunko notation", () => {
       expect(found.windowTag).toBe("p");
     }
     await press(page, "v", { selector: "body" });
-    await waitFor(page, `document.querySelector('.viewer-container.vertical') !== null`);
+    await waitForWritingMode("vertical");
   });
 });
 
@@ -2131,7 +2144,7 @@ describe("more Aozora Bunko typography", () => {
     expect(horizontal.map(({ text }) => text)).toEqual(["２０", "12"]);
     expect(horizontal[0].width).toBeGreaterThan(horizontal[0].fontSize * 1.5);
     await press(page, "v", { selector: "body" });
-    await waitFor(page, `document.querySelector('.viewer-container.vertical') !== null`);
+    await waitForWritingMode("vertical");
   });
   test("Aozora emphasis preserves eight mark shapes and four rule patterns on their specified side", async () => {
     await open("aozoraMoreNotation");
@@ -2161,7 +2174,7 @@ describe("more Aozora Bunko typography", () => {
       expect(await page.evaluate(READABLE_TEXT)).toContain("左の傍点、左の白丸。");
     }
     await press(page, "v", { selector: "body" });
-    await waitFor(page, `document.querySelector('.viewer-container.vertical') !== null`);
+    await waitForWritingMode("vertical");
   });
 
   test("Aozora scripts and small kana preserve the line grid and text in both modes", async () => {
@@ -2192,7 +2205,7 @@ describe("more Aozora Bunko typography", () => {
       expect(await page.evaluate(READABLE_TEXT)).toContain("H2O、3m2、三ヶ月。");
     }
     await press(page, "v", { selector: "body" });
-    await waitFor(page, `document.querySelector('.viewer-container.vertical') !== null`);
+    await waitForWritingMode("vertical");
   });
 
   test("relative font sizes and size blocks keep Aozora paragraphs on the line grid", async () => {
@@ -2223,7 +2236,7 @@ describe("more Aozora Bunko typography", () => {
       expect(await page.evaluate(READABLE_TEXT)).toContain("春の夜、大と小。");
     }
     await press(page, "v", { selector: "body" });
-    await waitFor(page, `document.querySelector('.viewer-container.vertical') !== null`);
+    await waitForWritingMode("vertical");
   });
 
   test("Aozora hanging indents position wrapped lines and leave space at the end", async () => {
@@ -2261,7 +2274,7 @@ describe("more Aozora Bunko typography", () => {
       expect(await page.evaluate(READABLE_TEXT)).toContain("同じ末尾\n同じ末尾");
     }
     await press(page, "v", { selector: "body" });
-    await waitFor(page, `document.querySelector('.viewer-container.vertical') !== null`);
+    await waitForWritingMode("vertical");
   });
 
   test("an Aozora horizontal passage keeps its orientation and stacks its paragraphs", async () => {
@@ -2295,7 +2308,7 @@ describe("more Aozora Bunko typography", () => {
       expect(await page.evaluate(READABLE_TEXT)).toContain("前ABC、横後。\n（横組み）の一行目。\n二行目の本文。\n元の向きに戻る。");
     }
     await press(page, "v", { selector: "body" });
-    await waitFor(page, `document.querySelector('.viewer-container.vertical') !== null`);
+    await waitForWritingMode("vertical");
   });
 
   test("a long Aozora horizontal block in vertical text can be read to the last row", async () => {
@@ -2358,7 +2371,7 @@ describe("more Aozora Bunko typography", () => {
       expect(await page.evaluate(READABLE_TEXT)).toContain("青い写真の前。\n\n\n青い写真の説明。\n写真の後に続く文章。");
     }
     await press(page, "v", { selector: "body" });
-    await waitFor(page, `document.querySelector('.viewer-container.vertical') !== null`);
+    await waitForWritingMode("vertical");
   });
 
   test("Aozora inline frames close at wraps and a named right ruby displays beside the base", async () => {
@@ -2392,7 +2405,7 @@ describe("more Aozora Bunko typography", () => {
       expect(await page.evaluate(READABLE_TEXT)).not.toContain("にほんご");
     }
     await press(page, "v", { selector: "body" });
-    await waitFor(page, `document.querySelector('.viewer-container.vertical') !== null`);
+    await waitForWritingMode("vertical");
   });
 
   test("all eight Aozora notation samples keep search, selection, copy and marker ranges aligned", async () => {
@@ -2478,7 +2491,7 @@ describe("illustrations in an Aozora Bunko zip", () => {
       await openDisplay();
       await click(page, `.display-panel.open .writing-mode-switcher .mode-button:nth-child(${mode === "vertical" ? 1 : 2})`);
       await closePanels();
-      await waitFor(page, `document.querySelector('.viewer-container.${mode}') !== null`);
+      await waitForWritingMode(mode);
       await goToTocEntry(1);
       await waitFor(page, `${VISIBLE_TEXT}.includes('絵の前の文章。')`);
       const image = await findPicture(mode === "vertical" ? "ArrowLeft" : "ArrowRight", 320);
