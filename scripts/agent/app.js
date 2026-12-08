@@ -121,7 +121,7 @@ export async function startApp(options = {}) {
   if (running && isAlive(running.pid)) {
     throw new Error(`Already running (pid ${running.pid}). To stop it: node scripts/agent/app.js stop`);
   }
-  const others = otherInstances();
+  const others = await waitForOtherInstancesToGo();
   if (others.length > 0) {
     throw new Error(
       `${PROCESS_NAME} is already running (pid ${others.join(", ")}). ` +
@@ -813,6 +813,27 @@ function linkUserFonts() {
   const fonts = path.join(userDataHome, "fonts");
   const link = path.join(DATA_HOME, "fonts");
   if (existsSync(fonts) && !existsSync(link)) symlinkSync(fonts, link);
+}
+
+/**
+ * 前のアプリが終わった直後の起動は、その残りを少し待つ。Windows では、終了済みのプロセスも、
+ * ほかのプロセスが開いたままの参照 (親の cargo など) が閉じるまで tasklist に載り続け、
+ * `isAlive` (終了コードで判定する) が false になった後も 1 秒ほど消えない可能性がある。CI の E2E で、
+ * 閉じる要求の 22ms 後に終わったと判定した Reader が、その約 0.4 秒後の起動検査にまだ載っていた。
+ * 待つ上限は `stopApp` が終了を待つ時間と同じ 5 秒。
+ */
+async function waitForOtherInstancesToGo(timeoutMs = 5_000) {
+  const started = Date.now();
+  let others = otherInstances();
+  const first = others;
+  while (others.length > 0 && Date.now() - started < timeoutMs) {
+    await sleep(100);
+    others = otherInstances();
+  }
+  if (first.length > 0) {
+    logE2e("other-instances-wait", { first, remaining: others, waitedMs: Date.now() - started });
+  }
+  return others;
 }
 
 /** このスクリプトが起動していない、アプリと同じ名前のプロセス */

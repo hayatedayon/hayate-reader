@@ -283,6 +283,27 @@ export function outline(session, { limit = 200 } = {}) {
 }
 
 /**
+ * ページがまだ答えるか。アプリが終わった、ページのつなぎが閉じた、5 秒たっても答えが無い、のどれかなら
+ * false。E2E が、前の試験の失敗でアプリや page を失ったかを、次の試験の前に見分けるために使う。
+ * @param {import('./inspector.js').Session | undefined} session
+ */
+export async function isPageAlive(session, timeoutMs = 5_000) {
+  if (!session) return false;
+  let timer;
+  try {
+    await Promise.race([
+      session.evaluate("1"),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("no answer")), timeoutMs); }),
+    ]);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
  * コンソールの知らせを集め始める。これを呼ぶ前に出したものも含む。stop() で終わる。
  * @param {import('./inspector.js').Session} session
  */

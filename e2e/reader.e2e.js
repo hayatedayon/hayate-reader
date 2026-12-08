@@ -16,7 +16,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import net from "node:net";
 import path from "node:path";
 
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 
 import {
   BOOK_SETTINGS_FILE,
@@ -39,7 +39,7 @@ import { epub, png, zip } from "../scripts/agent/formats.js";
 import { trace } from "../scripts/agent/inspector.js";
 import {
   CHAPTER_LOADED, READING_FRAMES, REMEMBER_BOOK_FRAMES,
-  click, clickAt, fill, press, waitFor, waitForBookView, watchConsole,
+  click, clickAt, fill, isPageAlive, press, waitFor, waitForBookView, watchConsole,
 } from "../scripts/agent/page.js";
 
 /** @type {import('../scripts/agent/inspector.js').Session} */
@@ -458,13 +458,26 @@ async function open(key) {
  * X11 と Windows では閉じる要求を送り、終了時の書き出しを待つ。
  */
 async function closeForRestart() {
-  await page.close();
-  if (!process.env.HYPRLAND_INSTANCE_SIGNATURE) {
-    expect(closeWindow()).toBe(true);
-    expect(await waitUntilExited()).toBe(true);
+  // 途中の expect が落ちても stopApp まで進める。残ったアプリと page が、後の試験をまとめて落とすため。
+  // 落ちたこと自体は、そのまま投げて見せる
+  try {
+    await page.close();
+    if (!process.env.HYPRLAND_INSTANCE_SIGNATURE) {
+      expect(closeWindow()).toBe(true);
+      expect(await waitUntilExited()).toBe(true);
+    }
+  } finally {
+    await stopApp();
   }
-  await stopApp();
 }
+
+/**
+ * 再起動の後の startApp に渡す時間の上限。再起動の試験の Vitest の時間切れ (120 秒) より短くする。
+ * 閉じる側の待ちが最長で約 17 秒 (終了を待つ 10 秒 + stopApp の 5 + 2 秒)、起動の後に本を開く操作が
+ * 数秒なので、80 秒なら 120 秒の前に startApp が `Last seen` とログの末尾つきで失敗する
+ * (起動の通常は 10 秒ほど。既定の 15 分だと、Vitest の時間切れが先に来て手がかりが残らない)。
+ */
+const RESTART_START_TIMEOUT_MS = 80_000;
 
 async function turn(key) {
   const before = await currentPage();
@@ -506,6 +519,16 @@ beforeAll(async () => {
   page = await connectApp();
   consoleWatch = await watchConsole(page);
 }, 20 * 60_000);
+
+// 前の試験が再起動の途中で落ちて、アプリや page が無いとき、続く試験が「The debugging connection is
+// closing」でまとめて落ちるのを止める。普段と同じく前の設定を残して起動し直す (最初の失敗は、前の試験の
+// 失敗として残る)
+beforeEach(async () => {
+  if (await isPageAlive(page)) return;
+  await stopApp();
+  await startApp({ keepData: true, timeoutMs: RESTART_START_TIMEOUT_MS });
+  page = await connectApp();
+}, 180_000);
 
 // 失敗したテストの画面を残す (.agent-run/screenshots/e2e-failed-*.png。CI では log と一緒に上げる)
 afterEach(async ({ task }) => {
@@ -2708,7 +2731,7 @@ describe("shifting fixed-layout spreads", () => {
     expect(await totalPages()).toBe(5);
     await savedPosition("comic", (position) => position.chapterIndex === 3);
     await closeForRestart();
-    await startApp({ keepData: true });
+    await startApp({ keepData: true, timeoutMs: RESTART_START_TIMEOUT_MS });
     page = await connectApp();
     await open("comic");
     await seePages(["4", "3"]);
@@ -2932,7 +2955,7 @@ describe("reopening a Japanese horizontal book", () => {
       });
 
       await closeForRestart();
-      await startApp({ keepData: true });
+      await startApp({ keepData: true, timeoutMs: RESTART_START_TIMEOUT_MS });
       page = await connectApp();
       await open("horizontalJa");
       await waitFor(page, `${PAGES_COUNTED}`, { timeoutMs: 20_000 });
@@ -2971,14 +2994,17 @@ describe("closing the window", () => {
     const { start } = await page.evaluate(WHERE);
     expect(start).not.toBe(before);
 
-    await page.close();
-    expect(closeWindow()).toBe(true);
-    // アプリが終わってから読む。終わる前なら、貯める時間が明けて書いたのかもしれない
-    expect(await waitUntilExited()).toBe(true);
-    expect(written()).toBe(start);
-
-    await stopApp();
-    await startApp({ keepData: true });
+    try {
+      await page.close();
+      expect(closeWindow()).toBe(true);
+      // アプリが終わってから読む。終わる前なら、貯める時間が明けて書いたのかもしれない
+      expect(await waitUntilExited()).toBe(true);
+      expect(written()).toBe(start);
+    } finally {
+      // 途中で落ちても止める (残ったアプリが後の試験を落とさないように)
+      await stopApp();
+    }
+    await startApp({ keepData: true, timeoutMs: RESTART_START_TIMEOUT_MS });
     page = await connectApp();
   }, 120_000);
 });
@@ -3002,7 +3028,7 @@ describe("the next start", () => {
       entry.lastReadAt = new Date(newest + recent.length - i).toISOString();
     });
     writeFileSync(READING_STATE_FILE, JSON.stringify(reading, null, 2));
-    await startApp({ keepData: true });
+    await startApp({ keepData: true, timeoutMs: RESTART_START_TIMEOUT_MS });
     page = await connectApp();
 
     const titles = () => page.evaluate(`[...document.querySelectorAll('.recent-book-title')].map((e) => e.textContent)`);
@@ -3057,7 +3083,7 @@ describe("the next start", () => {
   // マウントしたときにそれを取りに行かなければならない
   test("opens a book passed on the command line", async () => {
     await closeForRestart();
-    await startApp({ keepData: true, book: "horizontal" });
+    await startApp({ keepData: true, book: "horizontal", timeoutMs: RESTART_START_TIMEOUT_MS });
     page = await connectApp();
 
     // 前回の位置で開くので章は決めず、実際に本文が読めるまで待つ。
@@ -3540,7 +3566,7 @@ describe("the people a book names", () => {
     state.books[entryKey(path.join(FIXTURE_DIR, "many-hands.epub"))].lastReadAt = new Date().toISOString();
     writeFileSync(READING_STATE_FILE, JSON.stringify(state, null, 2));
 
-    await startApp({ keepData: true });
+    await startApp({ keepData: true, timeoutMs: RESTART_START_TIMEOUT_MS });
     page = await connectApp();
     await waitFor(page, `document.querySelectorAll('.recent-item').length > 0`, { timeoutMs: 30_000 });
     // この端末には何も覚えていない (著者の一覧は共有ファイルだけから出る)
@@ -3948,7 +3974,7 @@ describe("fitting a comic page to the width", () => {
     await pressKey("w");
     await savedBookSettings((books) => Object.values(books).some((entry) => entry.fixedView === "width"));
     await closeForRestart();
-    await startApp({ keepData: true });
+    await startApp({ keepData: true, timeoutMs: RESTART_START_TIMEOUT_MS });
     page = await connectApp();
     await open("comic");
     await waitFor(page, `(${visibleRow})?.querySelector('[data-fixed-pane]')?.offsetHeight > (${await container().then((c) => c[1])})`);
@@ -4086,7 +4112,7 @@ describe("reading a comic as one column", () => {
     const position = await savedPositionAt(file);
     expect(position.chapterIndex).toBe(COLUMN_PAGES - 2);
     await closeForRestart();
-    await startApp({ keepData: true });
+    await startApp({ keepData: true, timeoutMs: RESTART_START_TIMEOUT_MS });
     page = await connectApp();
     await openFile(file, "Column 1");
     await waitFor(page, columnReady);

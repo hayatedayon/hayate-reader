@@ -1,7 +1,7 @@
 // この端末の設定 (src-tauri/src/settings.rs) が、強制終了のあとも残ること、本ごとの設定が
 // 数万冊でも消えないこと、表示の設定に名前を付けて保存して切り替えられること。
 import { readFileSync, statSync, writeFileSync } from "node:fs";
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import {
   BOOK_SETTINGS_FILE,
   SETTINGS_FILE,
@@ -10,7 +10,7 @@ import {
   startApp,
   stopApp,
 } from "../scripts/agent/app.js";
-import { click, fill, waitFor, waitForBookView } from "../scripts/agent/page.js";
+import { click, fill, isPageAlive, waitFor, waitForBookView } from "../scripts/agent/page.js";
 
 let page;
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -60,12 +60,23 @@ async function openDisplay() {
   await waitFor(page, `document.querySelector('.display-panel.open') !== null`);
 }
 
-/** アプリを強制終了 (SIGKILL) して起動し直し、つなぎ直す。`book` があればそれを開く */
+/**
+ * 強制終了の後の startApp に渡す時間の上限。この describe の試験の Vitest の時間切れ (120 秒、2 万冊の試験は
+ * 180 秒) より短くする。kill と stopApp が最長で約 7 秒、起動の後に本を待つのが最長 30 秒なので、80 秒なら
+ * startApp が先に `Last seen` とログの末尾つきで失敗する (既定は 15 分で、Vitest の時間切れが先に来る)。
+ */
+const RESTART_START_TIMEOUT_MS = 80_000;
+
+/**
+ * アプリを強制終了 (SIGKILL) して起動し直し、つなぎ直す。`book` があればそれを開く。killApp は途中で
+ * 落ちても stopApp まで進む (try/finally)。起動に失敗して page が古いままのときは、次の試験の前に
+ * beforeEach が起動し直す
+ */
 async function killAndRestart(options = {}) {
   const closing = page.close().catch(() => {});
   await killApp();
   await closing;
-  await startApp({ keepData: true, ...options });
+  await startApp({ keepData: true, timeoutMs: RESTART_START_TIMEOUT_MS, ...options });
   page = await connectApp();
   if (options.book) await waitForBookView(page, { minTextLength: 51 });
 }
@@ -79,6 +90,15 @@ afterAll(async () => {
   await page?.close().catch(() => {});
   await stopApp();
 });
+// 前の試験の強制終了や再起動が途中で落ちて、アプリや page が無いとき、続く試験が「The debugging connection
+// is closing」でまとめて落ちるのを止める。最初に起動したときと同じ本を、前の設定を残して開き直す
+beforeEach(async () => {
+  if (await isPageAlive(page)) return;
+  await stopApp();
+  await startApp({ keepData: true, book: "horizontal", timeoutMs: RESTART_START_TIMEOUT_MS });
+  page = await connectApp();
+  await waitForBookView(page, { minTextLength: 51 });
+}, 180_000);
 afterEach(async () => {
   // 開きっぱなしのパネルがあれば、次の試験のために閉じる
   await page.evaluate(`document.querySelector('.display-overlay.open')?.click()`).catch(() => {});
@@ -150,7 +170,7 @@ describe("the settings of the books do not run out", () => {
     writeFileSync(BOOK_SETTINGS_FILE, JSON.stringify({ version: 1, books }));
     const bytes = statSync(BOOK_SETTINGS_FILE).size;
 
-    await startApp({ keepData: true, book: "horizontal" });
+    await startApp({ keepData: true, book: "horizontal", timeoutMs: RESTART_START_TIMEOUT_MS });
     page = await connectApp();
     await waitForBookView(page, { minTextLength: 51 });
     expect(await page.evaluate(`document.querySelector('.viewer-container.vertical') !== null`)).toBe(true);

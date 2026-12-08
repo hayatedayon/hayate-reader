@@ -1,11 +1,11 @@
 // 保存先が使えないときにも、読む操作と、保存できたかの表示が食い違わないこと。
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { afterAll, beforeAll, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import { annotationsFile, connectApp, FIXTURE_DIR, READING_STATE_FILE, RUN_DIR, setLanguage, startApp, stopApp } from "../scripts/agent/app.js";
 import { logE2e } from "../scripts/agent/e2e-log.js";
 import { FIXTURE_BOOKS } from "../scripts/agent/fixtures.js";
-import { CHAPTER_LOADED, READING_FRAMES, REMEMBER_BOOK_FRAMES, click, press, waitFor, waitForBookView, watchConsole } from "../scripts/agent/page.js";
+import { CHAPTER_LOADED, READING_FRAMES, REMEMBER_BOOK_FRAMES, click, isPageAlive, press, waitFor, waitForBookView, watchConsole } from "../scripts/agent/page.js";
 
 let page;
 let consoleWatch;
@@ -135,8 +135,8 @@ function diskSnapshot() {
   }
 }
 
-beforeAll(async () => {
-  await startApp({ fixture: true, book: "horizontal" });
+async function launch(options) {
+  await startApp({ book: "horizontal", ...options });
   page = await connectApp();
   consoleWatch = await watchConsole(page);
   // 表示言語を英語に決めて読み込み直す (設定のファイル。再読み込みの終わりを待つのは setLanguage)
@@ -146,7 +146,17 @@ beforeAll(async () => {
   await openBook("horizontal");
   await waitForBookView(page, { title: FIXTURE_BOOKS.horizontal.title, afterOpen: true, minTextLength: 51 });
   await listenToSyncResults();
-}, 20 * 60000);
+}
+
+beforeAll(() => launch({ fixture: true }), 20 * 60000);
+// 前の試験が落ちてアプリや page が無いとき、続く試験が「The debugging connection is closing」でまとめて
+// 落ちるのを止める。最初と同じ手順で、前のデータを残して起動し直す (このファイルに再起動する試験は無い)
+beforeEach(async () => {
+  if (await isPageAlive(page)) return;
+  consoleWatch?.stop();
+  await stopApp();
+  await launch({ keepData: true, timeoutMs: 80_000 });
+}, 180_000);
 afterAll(async () => { consoleWatch?.stop(); await page?.close(); await stopApp(); });
 
 test("a newer reading-state file is left unchanged and its failure is shown once until saving succeeds", async () => {
