@@ -3,24 +3,33 @@ updates:
   # Tauri・画面・Rust はそれぞれの間合いで進む。いつもの更新をまとめて、パッケージごとに
   # プルリクエストを開かないようにする。セキュリティの更新はクールダウンで遅らせない。
   #
-  # メジャー更新 (npm と cargo) は、このプルリクエストに入れず、Dependabot にも任せない
-  # (ignore)。入れるとメジャー更新ごとにプルリクエストが 1 つずつ立ち、そのたびに CI が
-  # (Windows・macOS を含めて) まるごと動く。メジャー更新は移行の手引きを読んで 1 つずつ
-  # 手元で上げる: `npm run deps:update` が、範囲の外にある新しい版の一覧を最後に出す
-  # (CONTRIBUTING.md の「依存の更新」)。
-  # 脆弱性の警告 (Dependabot alerts) は、この設定に関係なく出る。セキュリティ更新のプルリクエストに
-  # ignore が効くかは、公式の文書に書かれていないので確かめていない。
+  # 頻度は毎週 (月曜 9 時 JST)。minor と patch の更新は、CI success (e2e を含む) が通ったら
+  # .github/workflows/dependabot-auto-merge.yml が自動でマージする。落ちたものは自動では
+  # マージされず、人が直すか調べる (RELEASING.md の「Dependabot の PR」)。
+  #
+  # メジャー更新は、依存の種類ごとに 1 つの `<種類>-major-review` グループにまとめて開かせる
+  # (まとめないと、メジャー更新ごとにプルリクエストが 1 つずつ立ち、そのたびに CI が Windows・
+  # macOS を含めてまるごと動く)。名前が `-review` で終わるグループは確認の要るプルリクエストで、
+  # dependabot-auto-merge.yml は自動でマージしない。人が変更履歴と破壊的変更を読み、作業ブランチで
+  # 1 つずつ上げて、プルリクエストは閉じる (`npm run deps:update` が、範囲の外にある新しい版の
+  # 一覧を最後に出す。CONTRIBUTING.md の「依存の更新」)。
+  # グループの割り当ては、1 つの依存が複数のグループに当たると最初のグループに入り、どのグループにも
+  # 当たらない更新は個別のプルリクエストになる (GitHub の dependabot.yml の options reference の
+  # groups)。open-pull-requests-limit は、種類ごとの 2 つのグループが同時に開けるように 3 にする
+  # (グループのプルリクエストを 1 つと数えるかは、文書に書かれていないので確かめていない)。
   - package-ecosystem: npm
     directory: /
     schedule:
-      interval: monthly
+      interval: weekly
+      day: monday
+      time: '09:00'
+      timezone: Asia/Tokyo
     cooldown:
       default-days: 7
-    open-pull-requests-limit: 2
-    ignore:
-      - dependency-name: '*'
-        update-types:
-          - version-update:semver-major
+    commit-message:
+      prefix: build
+      include: scope
+    open-pull-requests-limit: 3
     groups:
       npm:
         patterns:
@@ -28,18 +37,25 @@ updates:
         update-types:
           - minor
           - patch
+      npm-major-review:
+        patterns:
+          - '*'
+        update-types:
+          - major
 
   - package-ecosystem: cargo
     directory: /src-tauri
     schedule:
-      interval: monthly
+      interval: weekly
+      day: monday
+      time: '09:00'
+      timezone: Asia/Tokyo
     cooldown:
       default-days: 7
-    open-pull-requests-limit: 2
-    ignore:
-      - dependency-name: '*'
-        update-types:
-          - version-update:semver-major
+    commit-message:
+      prefix: build
+      include: scope
+    open-pull-requests-limit: 3
     groups:
       cargo:
         patterns:
@@ -47,15 +63,34 @@ updates:
         update-types:
           - minor
           - patch
+      cargo-major-review:
+        patterns:
+          - '*'
+        update-types:
+          - major
 
   # Actions はコミットの SHA で固定してあるので、これが最新に保つ。
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: monthly
+      interval: weekly
+      day: monday
+      time: '09:00'
+      timezone: Asia/Tokyo
     cooldown:
       default-days: 7
+    commit-message:
+      prefix: build
+      include: scope
     groups:
       github-actions:
         patterns:
           - '*'
+        update-types:
+          - minor
+          - patch
+      github-actions-major-review:
+        patterns:
+          - '*'
+        update-types:
+          - major
