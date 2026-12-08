@@ -77,6 +77,7 @@ function callEveryFunction() {
   void api.setBookReversePageDirection("v1:a", true);
   void api.listSystemFonts();
   void api.getLicenses();
+  void api.getVersionInfo();
   void api.armCloseGuard(true);
   void api.finishClose();
   return calls;

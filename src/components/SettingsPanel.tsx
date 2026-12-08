@@ -1,7 +1,8 @@
 // 設定パネル。アプリそのものの設定 (表示言語・端末間の同期・先読み) と、キーボード操作の一覧・
-// ライセンス。本の見え方 (テーマ・文字・余白など) は「表示」のパネル (DisplayPanel) にある。
+// ライセンス・アプリの版。本の見え方 (テーマ・文字・余白など) は「表示」のパネル (DisplayPanel) にある。
 
-import { memo, useRef } from "react";
+import { memo, useEffect, useRef, useState } from "react";
+import { getVersionInfo, type VersionInfo } from "../api";
 import type { ThemeSettings } from "../hooks/useTheme";
 import { usePanelFocus } from "../hooks/usePanelFocus";
 import { PRERENDER_AHEAD_MAX, PRERENDER_AHEAD_MIN } from "../hooks/useTheme";
@@ -17,6 +18,7 @@ interface SettingsPanelProps {
   /** キーボード操作の一覧を開く */
   onShowKeyboardHelp: () => void;
   onShowLicenses: () => void;
+  onCopyText: (text: string) => Promise<void>;
 }
 
 export const SettingsPanel = memo(function SettingsPanel({
@@ -26,10 +28,23 @@ export const SettingsPanel = memo(function SettingsPanel({
   onPrerenderAheadChange,
   onShowKeyboardHelp,
   onShowLicenses,
+  onCopyText,
 }: SettingsPanelProps) {
   const { m, preference, setPreference } = useI18n();
   const panelRef = useRef<HTMLElement>(null);
   usePanelFocus(isOpen, panelRef);
+  const [version, setVersion] = useState<VersionInfo | null>(null);
+
+  useEffect(() => {
+    if (!isOpen || version) return;
+    let active = true;
+    void getVersionInfo()
+      .then((info) => {
+        if (active) setVersion(info);
+      })
+      .catch((error: unknown) => console.error("Could not load version info:", error));
+    return () => { active = false; };
+  }, [isOpen, version]);
 
   return (
     <>
@@ -106,6 +121,14 @@ export const SettingsPanel = memo(function SettingsPanel({
               {m.settings.licenses}
             </button>
           </div>
+          {version && (
+            <div className="setting-group settings-version">
+              <span>{version.label}</span>
+              <button type="button" className="secondary-button" onClick={() => void onCopyText(version.report)}>
+                {m.settings.copyForReport}
+              </button>
+            </div>
+          )}
         </div>
       </aside>
     </>

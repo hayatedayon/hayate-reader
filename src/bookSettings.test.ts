@@ -56,6 +56,34 @@ describe("loadBookSettings", () => {
   });
 });
 
+describe("loadBookSettings after remembering", () => {
+  it("reads only after the pending writes are done, so a book reopened at once gets the new value", async () => {
+    let stored = "horizontal";
+    let finish: () => void = () => {};
+    rust.writingMode.mockImplementation(
+      (book: string, mode: string) =>
+        new Promise<void>((resolve) => {
+          finish = () => {
+            rust.order.push(`mode ${book} ${mode}`);
+            stored = mode;
+            resolve();
+          };
+        })
+    );
+    rust.read.mockImplementation(async () => {
+      rust.order.push("read");
+      return { writingMode: stored };
+    });
+    rememberWritingMode("v1:a", "vertical");
+    const loading = loadBookSettings("v1:a");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(rust.read).not.toHaveBeenCalled();
+    finish();
+    expect((await loading).writingMode).toBe("vertical");
+    expect(rust.order).toEqual(["mode v1:a vertical", "read"]);
+  });
+});
+
 describe("remembering", () => {
   it("writes the choices in the order they were made", async () => {
     rememberWritingMode("v1:a", "vertical");

@@ -22,6 +22,7 @@ mod shared_file;
 #[cfg(test)]
 mod shared_format;
 mod sync;
+mod version_report;
 mod window_state;
 mod zip_book;
 
@@ -36,6 +37,20 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::ipc::Channel;
 use tauri::{Emitter, Manager, State};
+
+#[derive(serde::Serialize)]
+struct VersionInfo {
+    label: String,
+    report: String,
+}
+
+#[tauri::command]
+async fn get_version_info(app: tauri::AppHandle) -> CommandResult<VersionInfo> {
+    let label = format!("Hayate Reader {}", app.package_info().version);
+    let report =
+        version_report::report_line(&label, &version_report::os_name(), std::env::consts::ARCH);
+    Ok(VersionInfo { label, report })
+}
 
 /// 最初の画面が一度に求められる本の最大の数
 const MAX_RECENT_BOOKS: usize = 24;
@@ -466,8 +481,13 @@ fn save_reading_state(
         entry.identifier.clone(),
         entry.fingerprint.clone(),
     );
-    reading_state::save(shared, entry)
-        .map_err(|err| UserError::saving(err, "stateNotSaved", "stateNotWritable"))?;
+    reading_state::save(shared, entry).map_err(|err| {
+        let error = UserError::saving(err, "stateNotSaved", "stateNotWritable");
+        if cfg!(debug_assertions) && error.code == "recordsNewerVersion" {
+            log::info!("Reading-state save refused: recordsNewerVersion");
+        }
+        error
+    })?;
     export_synced(app, shared, book.0, book.1, book.2);
     Ok(())
 }
@@ -721,7 +741,7 @@ fn arm_close_guard(armed: bool, guard: State<closing::CloseGuard>) {
 /// 画面が貯めた記録を書き終えた。閉じる要求を通して、ウィンドウを閉じる。
 #[tauri::command(async)]
 fn finish_close(window: tauri::WebviewWindow) {
-    closing::finish(&window);
+    closing::finish(&window, true);
 }
 
 /// タッチパッドでピンチすると、WebKitGTK がウィンドウ全体 (ツールバーもパネルもページも) を
@@ -985,6 +1005,7 @@ pub fn run() {
             set_book_writing_mode,
             set_book_spread_shift,
             get_licenses,
+            get_version_info,
             arm_close_guard,
             finish_close
         ])
@@ -1020,6 +1041,12 @@ pub fn run() {
                 #[cfg(target_os = "linux")]
                 let logger = logger.level_for(CHAPTER_FRAME_HISTORY_LOG, log::LevelFilter::Debug);
                 app.handle().plugin(logger.build())?;
+            } else {
+                let logger = tauri_plugin_log::Builder::default()
+                    .level(log::LevelFilter::Off)
+                    .level_for(closing::LOG_TARGET, log::LevelFilter::Info);
+                // ログの保存先が使えなくても Reader は起動する。
+                let _ = app.handle().plugin(logger.build());
             }
             if let Some(window) = app.get_webview_window("main") {
                 #[cfg(target_os = "linux")]
@@ -1055,6 +1082,9 @@ pub fn run() {
         // 画面に貯めた記録を書き切らせてから終える (closing.rs)
         if let tauri::RunEvent::ExitRequested { api, .. } = &event {
             closing::on_exit_requested(app_handle, api);
+        }
+        if matches!(&event, tauri::RunEvent::Exit) {
+            log::info!(target: closing::LOG_TARGET, "RunEvent::Exit pid={}", std::process::id());
         }
         // macOS は、ダブルクリックしたファイルを Apple イベントで届ける。起動するときにも、
         // すでに動いているときにも。

@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { annotationsFile, connectApp, FIXTURE_DIR, READING_STATE_FILE, RUN_DIR, setLanguage, startApp, stopApp } from "../scripts/agent/app.js";
+import { logE2e } from "../scripts/agent/e2e-log.js";
 import { FIXTURE_BOOKS } from "../scripts/agent/fixtures.js";
 import { CHAPTER_LOADED, READING_FRAMES, REMEMBER_BOOK_FRAMES, click, press, waitFor, waitForBookView, watchConsole } from "../scripts/agent/page.js";
 
@@ -98,6 +99,41 @@ async function turnAndWaitForSavedPosition(key, previous) {
 }
 const dismiss = () => click(page, ".notice-banner .chapter-error-close");
 const alert = `document.querySelector('.notice-banner[role="alert"]')`;
+const UPDATE_NOTICE = "Update Hayate Reader or Hayate Library";
+const SAVE_VIEW = `({
+  pages: [...document.querySelectorAll('.position-label')].map((label) => label.textContent),
+  focusedTag: document.activeElement?.tagName ?? null,
+  alertVisible: ${alert} !== null,
+  updateNoticeVisible: ${alert}?.textContent.includes(${JSON.stringify(UPDATE_NOTICE)}) ?? false,
+})`;
+
+async function expectNewerFileNotice(stage, newer) {
+  const failuresBefore = logged(POSITION_FAILED);
+  const before = await page.evaluate(SAVE_VIEW);
+  logE2e("newer-reading-state-turn", { stage, before });
+  let noticeSeen = false;
+  try {
+    await turn();
+    await waitFor(page, `${alert}?.textContent.includes(${JSON.stringify(UPDATE_NOTICE)})`);
+    noticeSeen = true;
+  } finally {
+    const after = await page.evaluate(SAVE_VIEW, 1_000).catch(() => null);
+    const file = diskSnapshot();
+    logE2e("newer-reading-state-result", {
+      stage, noticeSeen, after, saveFailures: logged(POSITION_FAILED) - failuresBefore,
+      fileVersion: file?.version ?? null, newerFileIntact: file?.body === newer,
+    });
+  }
+}
+
+function diskSnapshot() {
+  try {
+    const body = readFileSync(READING_STATE_FILE, "utf8");
+    return { body, version: JSON.parse(body).version };
+  } catch {
+    return null;
+  }
+}
 
 beforeAll(async () => {
   await startApp({ fixture: true, book: "horizontal" });
@@ -120,8 +156,7 @@ test("a newer reading-state file is left unchanged and its failure is shown once
   const newer = JSON.stringify({ ...JSON.parse(before), version: 99 });
   writeFileSync(READING_STATE_FILE, newer);
   try {
-    await turn();
-    await waitFor(page, `${alert}?.textContent.includes('Update Hayate Reader or Hayate Library')`);
+    await expectNewerFileNotice("first-rejection", newer);
     await dismiss();
     await turnAndWaitForFailedSave();
     await turnAndWaitForFailedSave();
@@ -135,8 +170,7 @@ test("a newer reading-state file is left unchanged and its failure is shown once
     writeFileSync(READING_STATE_FILE, before);
     await turnAndWaitForSavedPosition(undefined, before);
     writeFileSync(READING_STATE_FILE, newer);
-    await turn();
-    await waitFor(page, `${alert}?.textContent.includes('Update Hayate Reader or Hayate Library')`);
+    await expectNewerFileNotice("after-successful-write", newer);
   } finally {
     writeFileSync(READING_STATE_FILE, before);
     if (await page.evaluate(`${alert} !== null`)) await dismiss();

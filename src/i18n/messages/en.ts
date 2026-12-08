@@ -308,6 +308,7 @@ const en: Messages = {
     showRubyDescription: "Hiding it closes up the lines it needs room for. Your place in the book stays where it is.",
     keyboardHelp: "Keyboard shortcuts",
     licenses: "Licenses",
+    copyForReport: "Copy for report",
     advanced: "Advanced",
     prerenderAhead: "Pages to pre-render",
     prerenderAheadDescription:

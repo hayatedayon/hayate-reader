@@ -1,15 +1,16 @@
 // 本ごとに覚える設定 (縦書き・横書き、ページ送りの向き、見開きのずれ、固定レイアウトの表示)。
 //
 // 本の数だけ増えるので、冊数の上限は置かない (数万冊でも、古い本から消えない)。Rust 側
-// (src-tauri/src/settings.rs) がメモリに持ち、本を開くときの読み出しはファイルを読まない。
-// ファイルの大きさの上限を超えるときだけ、書かずにそう知らせる。本は、指紋 (無ければパス) で
-// 見分ける (./reader/writingModeChoices.ts の choiceKey)。
+// (src-tauri/src/settings.rs) がメモリに持ち、本を開くときの読み出しはファイルを読まない (ただし、
+// 列に残っている書き込みが終わるのを待ってから読む)。ファイルの大きさの上限を超えるときだけ、
+// 書かずにそう知らせる。本は、指紋 (無ければパス) で見分ける
+// (./reader/writingModeChoices.ts の choiceKey)。
 //
 // 読めない・書けない選択は、本が自身のレイアウトで開くだけ。書けなかったときは、開いている本では
 // 選んだ組み方を使い続ける。
 
 import { getBookSettings, setBookFixedView, setBookReversePageDirection, setBookSpreadShift, setBookWritingMode, type BookSettings } from "./api";
-import { enqueueWrite } from "./settingsFile";
+import { enqueueWrite, waitForWrites } from "./settingsFile";
 import type { FixedView, WritingMode } from "./reader/types";
 
 const OWN: BookSettings = { writingMode: null, spreadShift: false, fixedView: null, reversePageDirection: false };
@@ -17,6 +18,8 @@ const OWN: BookSettings = { writingMode: null, spreadShift: false, fixedView: nu
 /** 本に覚えてある設定。読めなければ本自身の組み方 */
 export async function loadBookSettings(book: string): Promise<BookSettings> {
   try {
+    // 直前に選んだ向きなどの書き込みが列に残っていることがある。終わる前に読むと、開き直した本が古い値で開く
+    await waitForWrites();
     const saved = await getBookSettings(book);
     return {
       writingMode: saved.writingMode === "vertical" || saved.writingMode === "horizontal" ? saved.writingMode : null,

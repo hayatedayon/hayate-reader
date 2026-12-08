@@ -45,6 +45,8 @@ When [Hayate Library](https://github.com/hayatedayon/hayate-library) opens a vol
 | <kbd>F11</kbd> | Toggle fullscreen |
 | <kbd>Esc</kbd> | Close an open panel, dialog, menu or enlarged picture. If there is nothing to close, exit fullscreen |
 
+The app version appears at the bottom of the settings panel. Click “Copy for report” to copy the app name, version, OS and CPU architecture together.
+
 The position slider shows how many pages of the chapter are left, and about how long the chapter and the book will take. Your reading speed is learnt from how long each page stays on screen and how much text it holds, so the estimate gets closer the more you read (until then it assumes 500 characters a minute).
 
 ### Reading position, bookmarks, notes and highlights
@@ -64,6 +66,8 @@ The first time you open a book, it appears in the direction specified in its fil
 - The page that opens is the one with the words you were reading. Bookmarks, notes and highlights stay where they were
 - Passages the book sets horizontally (a table in a vertical book, say) are turned along with the rest
 - Fixed-layout books and comics cannot be turned because the page layout is fixed
+
+If you switch between vertical and horizontal text and reopen the same book right away, it opens in the new orientation. The same applies to the spread offset, the fixed-layout view and the page turn direction you chose just before reopening the book.
 
 ### How ZIP files are classified
 
@@ -204,6 +208,24 @@ An EPUB is an untrusted file that can contain arbitrary HTML, so book content is
 - Each ZIP entry is capped at 64 MiB when extracted, so a zip bomb cannot exhaust memory
 
 If you find a vulnerability, please report it privately as described in [SECURITY.md](../../SECURITY.md) rather than opening a public issue.
+
+### Shutdown log
+
+Release builds of Hayate Reader log the window close request, the outcome of waiting for the reading view to save (completion or timeout), the window closure, and the app exit.
+Each event includes a timestamp and a process ID. The entries include no book titles, file paths, book text or reading records.
+
+The log file is limited to 40,000 bytes. If the next entry would exceed the limit, Reader starts a new file and deletes the old one.
+
+| OS | Log file |
+| --- | --- |
+| Windows | `%LOCALAPPDATA%\com.hayatedayon.hayatereader\logs\Hayate Reader.log` |
+| macOS | `~/Library/Logs/com.hayatedayon.hayatereader/Hayate Reader.log` |
+| Linux | `$XDG_DATA_HOME/com.hayatedayon.hayatereader/logs/Hayate Reader.log` |
+
+On Linux, Reader uses `~/.local/share` if `$XDG_DATA_HOME` is unset or is not an absolute path.
+
+Reader stores the shutdown log on your device and does not send it over the network.
+If you report a problem closing the window, including the shutdown log entries for the time the problem occurred helps us see how far shutdown progressed.
 
 ## ♿ Accessibility
 

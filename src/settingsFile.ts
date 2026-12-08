@@ -132,6 +132,15 @@ export async function settleSettings(): Promise<void> {
   await chain;
 }
 
+/**
+ * 並んでいる書き込みが終わるまで待つ。貯めている変更は渡さない (それも待つなら `settleSettings`)。
+ * 本を開くとき、直前に選んだ本ごとの設定 (../bookSettings.ts) の書き込みより前の値を読まないために使う。
+ * `chain` は失敗を受け止め済みなので、失敗は待つ側へ返らない
+ */
+export async function waitForWrites(): Promise<void> {
+  await chain;
+}
+
 /** 保存に失敗したことを知らせる先 (画面の通知)。外すときは null */
 export function setSettingsFailureHandler(handler: ((error: ReaderError) => void) | null): void {
   failureHandler = handler;

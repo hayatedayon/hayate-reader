@@ -70,6 +70,8 @@ To open `.epub` or `.cbz` files by double-clicking in your file manager, choose 
 To open an EPUB, comic (`.cbz`), text file such as an Aozora Bunko text (`.txt`), or [supported ZIP](docs/en/usage.md#how-zip-files-are-classified), drop it onto the window or select it using **Open a file** on the start screen or **Open** in the toolbar while reading.
 To open `.txt` and `.zip` files, use Hayate Reader’s window. The app leaves their file associations to the other apps that use those extensions.
 
+Find the app version at the bottom of the settings panel and use **Copy for report** to copy the details for a bug report.
+
 ### [User guide](docs/en/usage.md)
 
 <details>

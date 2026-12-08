@@ -17,13 +17,14 @@
 //   not take focus while the user is working. `show` brings it up. Elsewhere
 //   the window shows up as usual.
 import { execFileSync, spawn } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 
 import { FIXTURE_BOOKS, SHARED_DIR, createBookFixtures } from "./fixtures.js";
+import { logE2e } from "./e2e-log.js";
 import { connect, trace } from "./inspector.js";
 import { click, clickAt, fill, outline, press, waitFor, waitForBookView, watchConsole } from "./page.js";
 
@@ -147,6 +148,12 @@ export async function startApp(options = {}) {
 
   const port = await freePort();
   if (process.env.HAYATE_INSPECTOR_TRACE && existsSync(LOG_FILE)) trace("previous-app-log", { log: readFileSync(LOG_FILE, "utf8") });
+  if (process.env.HAYATE_E2E_LOG && existsSync(LOG_FILE)) {
+    const archive = path.join(RUN_DIR, "app-logs");
+    mkdirSync(archive, { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    copyFileSync(LOG_FILE, path.join(archive, `${stamp}-${process.pid}.log`));
+  }
   const log = openSync(LOG_FILE, "w");
   const args = [
     tauri,
@@ -168,6 +175,8 @@ export async function startApp(options = {}) {
     env: { ...appEnv(port), ...options.env },
   });
   child.unref();
+  child.once("exit", (code, signal) => logE2e("tauri-exit", { tauriPid: child.pid, port, code, signal }));
+  logE2e("tauri-start", { tauriPid: child.pid, port });
   trace("app-start", { appPid: child.pid, port });
   closeSync(log);
   writeState({ pid: child.pid, port, startedAt: new Date().toISOString() });
@@ -178,14 +187,17 @@ export async function startApp(options = {}) {
     timeoutMs: options.timeoutMs ?? DEFAULT_START_TIMEOUT_MS,
     onProgress: options.onProgress,
   });
-  if (IS_WINDOWS) {
-    // 通常終了 (closeWindow) の後では親の tauri.js が先に終わり、子孫の Vite がポート 5173 に
-    // 取り残されることがある。stopApp から確実に止められるよう、待ち受けている PID を控えておく
-    writeState({
-      ...readState(),
-      devServerPids: listeningPidsWindows(DEV_SERVER_PORT),
-    });
-  }
+  // Windows は起動前に同名プロセスがいないことを検査済み。Linux は作ったグループ内で探す。
+  const candidates = processIdsByName().filter((pid) => IS_WINDOWS || processGroupOf(pid) === child.pid);
+  const readerPid = candidates.length === 1 ? candidates[0] : null;
+  if (readerPid) watchReaderExit(readerPid, child.pid, port);
+  logE2e("reader-ready", { readerPid, tauriPid: child.pid, port, candidates });
+  // Windows では tauri.js が先に終わっても Vite を止められるよう、その PID を控える。
+  writeState({
+    ...readState(),
+    readerPid,
+    ...(IS_WINDOWS ? { devServerPids: listeningPidsWindows(DEV_SERVER_PORT) } : {}),
+  });
   // 起動を確かめたつなぎは閉じずに持っておき、次の connectApp に渡す (readySession を参照)
   readySession = { port, session };
 
@@ -220,6 +232,20 @@ export async function stopApp() {
   void held?.session.close().catch(() => {});
   const state = readState();
   if (!state) return false;
+  const processes = { readerPid: state.readerPid, tauriPid: state.pid };
+  logE2e("stop-app-start", processes);
+  try {
+    return await stopProcessTree(state);
+  } finally {
+    logE2e("stop-app-end", {
+      ...processes,
+      readerRunning: state.readerPid ? isReaderAlive(state.readerPid) : null,
+      tauriRunning: isAlive(state.pid),
+    });
+  }
+}
+
+async function stopProcessTree(state) {
   trace("app-stop", { state, log: existsSync(LOG_FILE) ? readFileSync(LOG_FILE, "utf8") : "" });
   if (IS_WINDOWS) {
     // Windows にはプロセスグループが無い。taskkill /T で子孫 (cargo・Vite・アプリ) も一緒に
@@ -257,8 +283,14 @@ export async function stopApp() {
  */
 export async function killApp() {
   const state = readState();
-  if (state && !IS_WINDOWS) signalGroup(state.pid, "SIGKILL");
-  return stopApp();
+  const processes = { readerPid: state?.readerPid, tauriPid: state?.pid };
+  logE2e("kill-app-start", processes);
+  try {
+    if (state && !IS_WINDOWS) signalGroup(state.pid, "SIGKILL");
+    return await stopApp();
+  } finally {
+    logE2e("kill-app-end", processes);
+  }
 }
 
 /** 動いているアプリにつなぐ */
@@ -269,10 +301,12 @@ export async function connectApp() {
   }
   const held = readySession;
   readySession = null;
-  if (held?.port === state.port && held.session.isOpen) return held.session;
-  await held?.session.close();
   try {
-    return await connect(state.port);
+    const reuse = held?.port === state.port && held.session.isOpen;
+    if (!reuse) await held?.session.close();
+    const session = reuse ? held.session : await connect(state.port);
+    logE2e("inspector-connected", { readerPid: state.readerPid, tauriPid: state.pid, port: state.port, reused: reuse });
+    return session;
   } catch (error) {
     // つなげなかったときの状況 (アプリのログ・プロセス・口の応答) を残す。あとから原因を調べる
     // ための記録で、時間切れを延ばしたり、黙ってやり直したりはしない
@@ -594,6 +628,7 @@ function hyprDispatch(argument) {
 const X11_CLOSE = `
 import ctypes, struct, sys
 title = sys.argv[1].encode()
+pid = int(sys.argv[2]) if len(sys.argv) > 2 else None
 x = ctypes.CDLL("libX11.so.6")
 c_ulong, c_void_p, c_int, c_uint = ctypes.c_ulong, ctypes.c_void_p, ctypes.c_int, ctypes.c_uint
 x.XOpenDisplay.restype = c_void_p
@@ -606,32 +641,72 @@ x.XFetchName.argtypes = [c_void_p, c_ulong, ctypes.POINTER(ctypes.c_char_p)]
 x.XQueryTree.argtypes = [c_void_p, c_ulong, ctypes.POINTER(c_ulong), ctypes.POINTER(c_ulong),
                          ctypes.POINTER(ctypes.POINTER(c_ulong)), ctypes.POINTER(c_uint)]
 x.XSendEvent.argtypes = [c_void_p, c_ulong, c_int, ctypes.c_long, c_void_p]
+x.XGetWindowProperty.argtypes = [c_void_p, c_ulong, c_ulong, ctypes.c_long, ctypes.c_long,
+                               c_int, c_ulong, ctypes.POINTER(c_ulong), ctypes.POINTER(c_int),
+                               ctypes.POINTER(c_ulong), ctypes.POINTER(c_ulong),
+                               ctypes.POINTER(c_void_p)]
+x.XFree.argtypes = [c_void_p]
 d = x.XOpenDisplay(None)
 if not d:
     sys.exit(2)
 delete = x.XInternAtom(d, b"WM_DELETE_WINDOW", 0)
 protocols = x.XInternAtom(d, b"WM_PROTOCOLS", 0)
+pid_atom = x.XInternAtom(d, b"_NET_WM_PID", 0)
+cardinal = 6  # XA_CARDINAL
 sent = 0
+def matches_pid(w):
+    if pid is None:
+        return True
+    kind, count, rest = c_ulong(), c_ulong(), c_ulong()
+    fmt, data = c_int(), c_void_p()
+    status = x.XGetWindowProperty(d, w, pid_atom, 0, 1, 0, cardinal, ctypes.byref(kind),
+                                  ctypes.byref(fmt), ctypes.byref(count), ctypes.byref(rest),
+                                  ctypes.byref(data))
+    try:
+        return (status == 0 and kind.value == cardinal and fmt.value == 32 and count.value == 1
+                and ctypes.cast(data, ctypes.POINTER(c_ulong))[0] == pid)
+    finally:
+        if data:
+            x.XFree(data)
+
 def walk(w):
     global sent
     name = ctypes.c_char_p()
-    if x.XFetchName(d, w, ctypes.byref(name)) and name.value and title in name.value:
+    if x.XFetchName(d, w, ctypes.byref(name)) and name.value and title in name.value and matches_pid(w):
         ev = ctypes.create_string_buffer(192)
         struct.pack_into("=i", ev, 0, 33)  # ClientMessage
         struct.pack_into("=QQi", ev, 32, w, protocols, 32)
         struct.pack_into("=qq", ev, 56, delete, 0)
         x.XSendEvent(d, w, 0, 0, ev)
         sent += 1
+    if name:
+        x.XFree(name)
     root, parent, kids, n = c_ulong(), c_ulong(), ctypes.POINTER(c_ulong)(), c_uint()
     if x.XQueryTree(d, w, ctypes.byref(root), ctypes.byref(parent), ctypes.byref(kids), ctypes.byref(n)):
         for i in range(n.value):
             walk(kids[i])
+        if kids:
+            x.XFree(kids)
 walk(x.XDefaultRootWindow(d))
-x.XFlush.argtypes = [c_void_p]
 x.XSync.argtypes = [c_void_p, c_int]
 x.XSync(d, 0)
 sys.exit(0 if sent else 1)
 `;
+
+function closeX11Window(pid) {
+  const target = pid === undefined ? [] : [String(pid)];
+  try {
+    execFileSync("python3", ["-c", X11_CLOSE, "Hayate Reader", ...target], { stdio: "ignore", timeout: 2_000 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** state.json を読まず、指定した Reader の PID に一致する X11 ウィンドウだけを閉じる。 */
+export function closeX11WindowForPid(pid) {
+  return Number.isInteger(pid) && pid > 0 && closeX11Window(pid);
+}
 
 /**
  * ウィンドウを、タイトルバーの閉じるボタンと同じように閉じる。`stopApp` はプロセスを止めるだけで
@@ -640,20 +715,31 @@ sys.exit(0 if sent else 1)
  * 送る。Windows は CloseMainWindow、Hyprland は closewindow (この 2 つは動かして確かめていない)。
  */
 export function closeWindow() {
+  const state = readState();
+  const processes = { readerPid: state?.readerPid, tauriPid: state?.pid };
+  logE2e("close-window-start", processes);
+  const sent = requestWindowClose(state);
+  logE2e("close-window-result", { ...processes, sent });
+  return sent;
+}
+
+function requestWindowClose(state) {
   try {
     if (IS_WINDOWS) {
-      const script = "(Get-Process -Name hayate-reader | ForEach-Object { $_.CloseMainWindow() }) -contains $true";
+      // 古い state.json (Reader の PID をまだ持たない) から呼ぶ CLI の操作にも対応する。
+      const readerPid = state && ("readerPid" in state ? state.readerPid : processIdsByName()[0]);
+      if (!Number.isInteger(readerPid) || readerPid <= 0) return false;
+      const script = `$p = Get-Process -Id ${readerPid} -ErrorAction Stop; if ($p.ProcessName -eq 'hayate-reader') { $p.CloseMainWindow() }`;
       return execFileSync("powershell", ["-NoProfile", "-Command", script], { encoding: "utf8" }).trim() === "True";
     }
     if (process.env.HYPRLAND_INSTANCE_SIGNATURE) {
-      const pgid = readState()?.pid;
+      const pgid = state?.pid;
       const clients = JSON.parse(execFileSync("hyprctl", ["clients", "-j"], { encoding: "utf8" }));
       const client = clients.find((c) => processGroupOf(c.pid) === pgid);
       // Hyprland のウィンドウでなければ (仮想ディスプレイの上で動かしているなら) X11 で閉じる
       if (client) return hyprDispatch(`hl.dsp.window.close({ window = "pid:${client.pid}" })`) || hyprDispatch(`closewindow pid:${client.pid}`);
     }
-    execFileSync("python3", ["-c", X11_CLOSE, "Hayate Reader"], { stdio: "ignore" });
-    return true;
+    return closeX11Window();
   } catch {
     return false;
   }
@@ -663,9 +749,13 @@ export function closeWindow() {
 export async function waitUntilExited(timeoutMs = 10_000) {
   const state = readState();
   if (!state) return true;
+  const { readerPid, pid: tauriPid } = state;
   const deadline = Date.now() + timeoutMs;
-  while (isAlive(state.pid) && Date.now() < deadline) await sleep(20);
-  return !isAlive(state.pid);
+  logE2e("wait-reader-exit-start", { readerPid, tauriPid, deadline: new Date(deadline).toISOString() });
+  while (readerPid && isReaderAlive(readerPid) && Date.now() < deadline) await sleep(20);
+  const exited = Boolean(readerPid && !isReaderAlive(readerPid));
+  logE2e("wait-reader-exit-end", { readerPid, tauriPid, exited, tauriRunning: isAlive(tauriPid) });
+  return exited;
 }
 
 // ---- 小道具 ----
@@ -727,8 +817,12 @@ function linkUserFonts() {
 
 /** このスクリプトが起動していない、アプリと同じ名前のプロセス */
 function otherInstances() {
+  const state = readState();
+  return processIdsByName().filter((pid) => IS_WINDOWS || !state || processGroupOf(pid) !== state.pid);
+}
+
+function processIdsByName() {
   if (IS_WINDOWS) {
-    // このスクリプトが起動したものが何も動いていないときだけ呼ぶ
     let out;
     try {
       out = execFileSync("tasklist", ["/FI", `IMAGENAME eq ${PROCESS_NAME}.exe`, "/FO", "CSV", "/NH"], {
@@ -746,19 +840,69 @@ function otherInstances() {
   } catch {
     return []; // pgrep は何も見つからないと 1 で終わる
   }
-  const state = readState();
-  return pids.map(Number).filter((pid) => !state || processGroupOf(pid) !== state.pid);
+  return pids.map(Number);
 }
 
-function processGroupOf(pid) {
+function processStat(pid) {
   try {
     const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
     // 2 つ目のフィールド (コマンド名) は空白やかっこを含むことがあるので、最後の
     // ")" から数える
-    return Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[2]);
+    return stat.slice(stat.lastIndexOf(")") + 2).split(" ");
   } catch {
-    return -1;
+    return null;
   }
+}
+
+function processGroupOf(pid) {
+  return Number(processStat(pid)?.[2]);
+}
+
+function isReaderAlive(pid) {
+  if (IS_WINDOWS) return isAlive(pid);
+  const stat = processStat(pid);
+  return Boolean(stat && stat[0] !== "Z" && stat[0] !== "X");
+}
+
+function watchReaderExit(readerPid, tauriPid, port) {
+  if (!process.env.HAYATE_E2E_LOG) return;
+  const details = { readerPid, tauriPid, port };
+  if (IS_WINDOWS) {
+    // Windows では終了前にハンドルを開くと、終了時刻と終了コードを取得できる。
+    const script = `$ErrorActionPreference = 'Stop'; $p = Get-Process -Id ${readerPid}; $null = $p.Handle; $p.WaitForExit();` +
+      " @{ exitedAt = $p.ExitTime.ToUniversalTime().ToString('o'); code = $p.ExitCode } | ConvertTo-Json -Compress";
+    const watcher = spawn("powershell", ["-NoProfile", "-NonInteractive", "-Command", script], {
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    let output = "";
+    watcher.stdout.setEncoding("utf8").on("data", (chunk) => { output += chunk; });
+    watcher.stdout.unref();
+    watcher.unref();
+    watcher.on("error", (error) => logE2e("reader-exit-watch-error", { ...details, error: error.code }));
+    watcher.on("close", (status) => {
+      if (status !== 0 || !output.trim()) {
+        logE2e("reader-exit-watch-unavailable", { ...details, status });
+        return;
+      }
+      try {
+        logE2e("reader-exit", { ...details, ...JSON.parse(output) });
+      } catch {
+        logE2e("reader-exit-watch-unavailable", { ...details, status });
+      }
+    });
+    return;
+  }
+  const timer = setInterval(() => {
+    const stat = processStat(readerPid);
+    if (stat && stat[0] !== "Z" && stat[0] !== "X") return;
+    clearInterval(timer);
+    // /proc の終了ステータスは、親が回収する前に読めた場合だけ得られる。
+    const status = Number(stat?.[49]);
+    const signal = Number.isInteger(status) ? status & 0x7f : null;
+    logE2e("reader-exit", { ...details, code: signal === 0 ? status >> 8 : null, signal: signal || null });
+  }, 20);
+  timer.unref();
 }
 
 function isAlive(pid) {
