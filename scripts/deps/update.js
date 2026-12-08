@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// 依存を、手元で 1 回のコマンドで更新する。月に 1 度の更新の道具で、Dependabot の
-// プルリクエストを取り込めない月や、まだ公開していなくて Dependabot が今の依存を見られない間に使う。
+// 依存を、手元で 1 回のコマンドで更新する。Dependabot が毎週開く更新のほかに、CI の枠が無いときや、
+// まだ公開していなくて Dependabot が今の依存を見られない間に使う。
 //
 //   npm run deps:update                 semver の範囲内の更新 → THIRD_PARTY_LICENSES.txt → npm run check
 //   npm run deps:update -- --no-check   最後の `npm run check` を飛ばす (先に確かめたいとき)

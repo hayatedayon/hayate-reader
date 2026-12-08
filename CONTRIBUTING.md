@@ -161,13 +161,14 @@ Every pull request and every push to `main` runs these checks on GitHub Actions.
 | **Secret scan** | betterleaks で全履歴とコミット前の変更を検査（push・Pull Request・週 1 回）。文書だけの変更にも動かす / betterleaks over the whole history and the uncommitted changes (push, pull request and weekly); it also runs for documentation-only changes |
 | **Pages** | `main` の `site/` の変更で、紹介のページを GitHub Pages に出す。リポジトリが非公開の間は、ジョブを飛ばして何もしない / Publishes the project page (`site/`) to GitHub Pages when it changes on `main`. While the repository is private, the jobs are skipped and nothing happens |
 | **Workflow lint** | actionlint と zizmor でワークフローを検査 / actionlint and zizmor over the workflows |
+| **Dependabot auto-merge** | Dependabot の PR のうち minor と patch だけ（名前が `-review` で終わる確認用のグループを除く）に自動マージを有効にする。マージは `CI success` が通ってから。チェックアウトしないので、更新したパッケージのコードは動かさない / Enables auto-merge only for the minor and patch updates in Dependabot's pull requests (not for the groups whose name ends with `-review`, which are for review); the merge waits for `CI success`. It does not check out the code, so updated packages' code never runs there |
 | **Release** | `v*` タグで CI を再実行し、5 ターゲットをビルド。インストーラと Portable 版（Windows / Linux）を、`SHA256SUMS.txt`・署名付きの build provenance・SBOM（とその証明）を添えて公開（[リリース / Releases](#リリース--releases)） / On a `v*` tag: reruns CI, builds all five targets, and publishes the installers plus the portable Windows and Linux builds, with `SHA256SUMS.txt` and signed build provenance |
 
 Release のビルドと Release が呼び出す CI では、配布物と公開前の検査を守るために依存やビルドのキャッシュを使いません。単独で実行する CI では従来どおりキャッシュを使います。
 The Release builds and the CI jobs called by Release disable dependency and build caches to protect the distributed files and the checks before publication. Standalone CI continues to use its caches.
 
-GitHub Actions は commit SHA で固定し、Dependabot が月次で更新を提案します（npm・Cargo・GitHub Actions。npm と Cargo のメジャー更新は除く。[依存の更新](#依存の更新--updating-dependencies)）。
-GitHub Actions are pinned by commit SHA, and Dependabot proposes updates monthly (npm, Cargo, GitHub Actions; major npm and Cargo updates are left out, see [Updating dependencies](#依存の更新--updating-dependencies)).
+GitHub Actions は commit SHA で固定し、Dependabot が毎週更新を提案します。minor と patch の更新は、CI が通ると自動でマージされます（npm・Cargo・GitHub Actions。メジャー更新は確認の要るプルリクエストとして届き、自動ではマージされません。[依存の更新](#依存の更新--updating-dependencies)）。
+GitHub Actions are pinned by commit SHA, and Dependabot proposes updates weekly. Minor and patch updates are merged automatically once CI passes (npm, Cargo, GitHub Actions; major updates arrive as pull requests for review and are not merged automatically, see [Updating dependencies](#依存の更新--updating-dependencies)).
 
 ## 供給網の検査と SBOM / Supply-chain checks and the SBOM
 
@@ -191,13 +192,13 @@ The tools are looked up in `.tools/bin/`, `HAYATE_TOOLS_DIR` and `PATH`, in that
 
 ## 依存の更新 / Updating dependencies
 
-月に 1 度、依存を更新します。Dependabot のプルリクエストを取り込む方法と、手元で更新する方法があります。
-Update the dependencies once a month, either by merging Dependabot's pull requests or by running the update locally.
+依存は、Dependabot が毎週開くプルリクエストの自動マージと、手元での更新の 2 つの方法で更新します。
+Dependencies are updated in one of two ways: the pull requests Dependabot opens every week, which are merged automatically, or a local update.
 
-**Dependabot** は、毎月、npm・Cargo（`/src-tauri`）・GitHub Actions のそれぞれについて、minor と patch の更新を 1 つのプルリクエストにまとめて開きます（公開前の間、非公開のリポジトリでは CI を動かさず、Dependabot も今の依存を見られないので、下の手元の更新を使います）。メジャー更新は Dependabot に任せません（`ignore`）。メジャー更新ごとにプルリクエストが立つと、そのたびに CI が Windows・macOS を含めてまるごと動くためです。
-Each month Dependabot opens one pull request per ecosystem (npm, Cargo in `/src-tauri`, GitHub Actions) that groups the minor and patch updates. Major npm and Cargo updates are deliberately not left to Dependabot (`ignore`): each one would open its own pull request and run the whole CI, Windows and macOS included.
+**Dependabot** は、毎週月曜の 9 時（JST）に、npm・Cargo（`/src-tauri`）・GitHub Actions のそれぞれについて、minor と patch の更新を 1 つのプルリクエストにまとめて開きます（公開前の間、非公開のリポジトリでは CI を動かさず、Dependabot も今の依存を見られないので、下の手元の更新を使います）。メジャー更新は、同じ種類ごとに、名前が `-review` で終わるグループ（`npm-major-review` など）の 1 つのプルリクエストにまとめて開き、自動ではマージしません。メジャー更新ごとにプルリクエストが立つと、そのたびに CI が Windows・macOS を含めてまるごと動くためです。
+Every Monday at 09:00 JST Dependabot opens one pull request per ecosystem (npm, Cargo in `/src-tauri`, GitHub Actions) that groups the minor and patch updates (while the repository is private, CI does not run and Dependabot cannot see the current dependencies, so use the local update below). Major updates are opened as one pull request per kind of dependency, in a group whose name ends with `-review` (such as `npm-major-review`), and are not merged automatically: a pull request per major update would run the whole CI, Windows and macOS included, each time.
 
-1. **Dependabot のプルリクエストを取り込む。** CI の **Third-party licenses** が落ちたら、依存の組が変わって `THIRD_PARTY_LICENSES.txt` が古くなっています（Dependabot は作り直さないので、パッケージが増えた・減った・ライセンスが変わった月に起きます）。ジョブの要約に足りないパッケージが出ます。そのブランチで作り直して push します。 / **Merging a Dependabot pull request.** If **Third-party licenses** fails, the set of dependencies changed and `THIRD_PARTY_LICENSES.txt` is stale (Dependabot does not regenerate it; this happens when packages are added, removed or change license). The job summary lists what is missing. Regenerate it on that branch and push:
+1. **Dependabot のプルリクエストは、自動でマージされる。** minor と patch の更新は、`CI success`（E2E を含む）が通ると、**Dependabot auto-merge** が有効にした自動マージで `main` に入ります。落ちたプルリクエストは自動ではマージされません。CI の **Third-party licenses** が落ちたら、依存の組が変わって `THIRD_PARTY_LICENSES.txt` が古くなっています（Dependabot は作り直さないので、パッケージが増えた・減った・ライセンスが変わった週に起きます）。ジョブの要約に足りないパッケージが出ます。そのブランチで作り直して push すると、CI が通った時点で自動マージが進みます。それ以外の失敗は、人が原因を調べます。 / **Dependabot pull requests are merged automatically.** Once `CI success` (including the E2E tests) passes, the auto-merge enabled by **Dependabot auto-merge** brings the minor and patch updates into `main`. A pull request whose CI fails is not merged automatically. If **Third-party licenses** fails, the set of dependencies changed and `THIRD_PARTY_LICENSES.txt` is stale (Dependabot does not regenerate it; this happens in weeks when packages are added, removed or change license). The job summary lists what is missing. Regenerate it on that branch and push, and the auto-merge proceeds once CI passes. Investigate any other failure by hand:
 
    ```sh
    gh pr checkout <number>
@@ -205,9 +206,9 @@ Each month Dependabot opens one pull request per ecosystem (npm, Cargo in `/src-
    git add THIRD_PARTY_LICENSES.txt && git commit -m "chore: THIRD_PARTY_LICENSES.txt を作り直す" && git push
    ```
 
-   このチェックは、書き込みの権限を持たない（Dependabot が起こすワークフローのトークンは読み取りだけです）ので、自動では直しません。更新したパッケージのコードが動く場所に、書き込みの権限を渡さないためです。人が push すれば、CI が最初からやり直されます。 / The check has no write access (a workflow started by Dependabot gets a read-only token) and does not fix the file itself, so no write permission is ever handed to a place where freshly updated packages' code runs. Your push reruns CI.
+   このチェックは、書き込みの権限を持たない（Dependabot が起こすワークフローのトークンは読み取りだけです）ので、自動では直しません。更新したパッケージのコードが動く場所に、書き込みの権限を渡さないためです。人が push すれば、CI が最初からやり直されます。自動マージを有効にするジョブは書き込みの権限を持ちますが、チェックアウトせず、コミットのメッセージを API で読むだけで、パッケージのコードは動かしません。 / The check has no write access (a workflow started by Dependabot gets a read-only token) and does not fix the file itself, so no write permission is ever handed to a place where freshly updated packages' code runs. Your push reruns CI. The job that enables auto-merge does have write access, but it does not check out the code and only reads the commit messages through the API, so no package code runs in it.
 
-2. **手元で更新する。** CI の枠が無い月や、公開前はこちらを使います。 / **Updating locally**, for months without CI minutes and before the repositories are public:
+2. **手元で更新する。** CI の枠が無いときや、公開前はこちらを使います。 / **Updating locally**, for when there are no CI minutes and before the repositories are public:
 
    ```sh
    npm run deps:update              # --no-check で、最後の npm run check を飛ばす / skip the final npm run check
@@ -220,7 +221,7 @@ Each month Dependabot opens one pull request per ecosystem (npm, Cargo in `/src-
 
    結果は 1 つのコミットにします（Tauri は npm と Rust の minor を揃える）。 / Commit the result as one commit (keep Tauri's npm and Rust minors aligned).
 
-3. **メジャー更新は 1 つずつ。** 上の一覧から、影響の小さいものから順に、1 つ上げるごとに別のコミットにします。 / **Major updates, one at a time**, smallest impact first, one commit each:
+3. **メジャー更新は 1 つずつ。** Dependabot の `-review` のプルリクエストは、確認のために届くもので、マージしません。変更履歴を読んで、ここで 1 つずつ上げ、上げ終えたらプルリクエストを閉じます。上の一覧から、影響の小さいものから順に、1 つ上げるごとに別のコミットにします。 / **Major updates, one at a time.** The Dependabot pull request in a `-review` group is there for review and is not merged: read the changelogs, apply the updates here one at a time, and close the pull request when you are done. Take them from the list above, smallest impact first, one commit each:
    - 移行の手引きと CHANGELOG を読み（このアプリが使う機能に関わる破壊的変更だけでよい）、`npm install <package>@latest`（Rust は `Cargo.toml` の範囲を直して `cargo update -p <crate>`）で上げます。 / Read the migration guide and changelog (only the breaking changes that touch what the app uses), then install it (for Rust, edit the range in `Cargo.toml` and run `cargo update -p <crate>`).
    - `npm run licenses` と `npm run check` を通し、画面に関わるものは `npm run test:e2e` と見本のスクリーンショット（[AGENTS.md](AGENTS.md#動作確認アプリを動かして確かめる)）も確かめます。 / Run `npm run licenses` and `npm run check`; for anything that touches the UI also `npm run test:e2e` and the sample screenshots.
    - 直せない・直すのが大きすぎるときは、上げずに戻し、理由をコミットのメッセージに書きます。 / If it cannot be fixed cheaply, revert it and write the reason in the commit message.

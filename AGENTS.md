@@ -159,7 +159,7 @@ npm run check       # lint → test → test:agent → build → lint:rust → t
 - 変更したら `npm run check` を通すこと。個別には `npm run lint` / `npm test` / `npm run build` / `npm run lint:rust` / `npm run test:rust`。
 - **Rust の clippy とテストは `dist/` を必要とする**（Tauri をリンクするため）。先に `npm run build` を実行する。`npm run check` はこの順で実行する。
 - 依存のライセンスと脆弱性は `cargo deny --manifest-path src-tauri/Cargo.toml check`。
-- 依存の更新は `npm run deps:update`（`npm update --save`・`cargo update`・`npm run licenses`・`npm run check` を順に動かし、最後に範囲の外にある新しい版（メジャー更新）・`npm audit`・`cargo deny`・読書 UD の新しいリリースを表示する。メジャー更新とフォントの更新は自動では行わない）。手順は CONTRIBUTING.md の「依存の更新」。Dependabot はメジャー更新を扱わない。TypeScript は `tsc` が 7（`@typescript/native`）、`typescript` は typescript-eslint のための 6 の別名（`@typescript/typescript6`）。
+- 依存の更新は `npm run deps:update`（`npm update --save`・`cargo update`・`npm run licenses`・`npm run check` を順に動かし、最後に範囲の外にある新しい版（メジャー更新）・`npm audit`・`cargo deny`・読書 UD の新しいリリースを表示する。メジャー更新とフォントの更新は自動では行わない）。手順は CONTRIBUTING.md の「依存の更新」。Dependabot は毎週で、minor と patch は CI が通ると自動でマージされる（コミットの決まりの例外は docs/RELEASING.md の「Dependabot の PR」）。メジャー更新は `-review` で終わるグループの確認用の PR（自動ではマージされない）として届くので、変更履歴を読んで手で 1 つずつ上げ、PR は閉じる。TypeScript は `tsc` が 7（`@typescript/native`）、`typescript` は typescript-eslint のための 6 の別名（`@typescript/typescript6`）。
 - 依存（`Cargo.lock`・`package-lock.json`）を変えたら `npm run licenses` で `THIRD_PARTY_LICENSES.txt` を作り直してコミットする（インストーラに同梱する。CI の `npm run licenses:check` が照合する）。ライセンスのファイルを含まないクレートは `scripts/licenses/vendored/` と `generate.js` の `VENDORED_CRATE_LICENSES` に足す。
 - 生成物には触らない: `THIRD_PARTY_LICENSES.txt`（`npm run licenses` で作る）・`node_modules/`・`dist/`・`coverage/`・`src-tauri/target/`・`src-tauri/gen/`・`site/`（`scripts/landing/build.py` で作る）・`.agent-run/`（動作確認の道具が使う）。
 - 供給網の検査と SBOM（道具の版と SHA-256 は `scripts/tools/tools.json`。`node scripts/tools/install.js <道具>` が公式のリリースから取って照合し、`.tools/bin/` に置く。上げるときは版・資産の名前・SHA-256 を一緒に直す）:
@@ -235,5 +235,5 @@ npm run screenshots                           # README の docs/*.png を撮り�
 ## リリースとコミット
 
 - リリース、コミットメッセージ、リリースノートの作業の前に [リリースの手順](docs/RELEASING.md) を読む。
-- すべてのコミットメッセージを tsuzuri で書き、記録はリポジトリの外に残す。
+- すべてのコミットメッセージを tsuzuri で書き、記録はリポジトリの外に残す（Dependabot のコミットと自動マージのコミットは、docs/RELEASING.md の「Dependabot の PR」の例外）。
 - プレリリースのタグは `vX.Y.Z-rc.N` とし、MSI・NSIS・deb・rpm インストーラは作らない。
