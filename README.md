@@ -1,7 +1,7 @@
 <h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
-    <img src="docs/logo.svg" height="180" alt="Hayate Reader">
+    <img src="docs/logo.svg" height="88" alt="Hayate Reader">
   </picture>
 </h1>
 
