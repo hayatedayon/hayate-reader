@@ -161,6 +161,7 @@ Every pull request and every push to `main` runs these checks on GitHub Actions.
 | **Secret scan** | betterleaks で全履歴とコミット前の変更を検査（push・Pull Request・週 1 回）。文書だけの変更にも動かす / betterleaks over the whole history and the uncommitted changes (push, pull request and weekly); it also runs for documentation-only changes |
 | **Pages** | `main` の `site/` の変更で、紹介のページを GitHub Pages に出す。リポジトリが非公開の間は、ジョブを飛ばして何もしない / Publishes the project page (`site/`) to GitHub Pages when it changes on `main`. While the repository is private, the jobs are skipped and nothing happens |
 | **Workflow lint** | actionlint と zizmor でワークフローを検査 / actionlint and zizmor over the workflows |
+| **Landing page series** | 紹介ページのシリーズの欄が、`scripts/landing/shared/` の写しのとおりかを検査 / checks that the series section of the project page matches the copy in `scripts/landing/shared/` |
 | **Dependabot auto-merge** | Dependabot の PR のうち minor と patch だけ（名前が `-review` で終わる確認用のグループを除く）に自動マージを有効にする。マージは `CI success` が通ってから。チェックアウトしないので、更新したパッケージのコードは動かさない / Enables auto-merge only for the minor and patch updates in Dependabot's pull requests (not for the groups whose name ends with `-review`, which are for review); the merge waits for `CI success`. It does not check out the code, so updated packages' code never runs there |
 | **Release** | `v*` タグで CI を再実行し、5 ターゲットをビルド。インストーラと Portable 版（Windows / Linux）を、`SHA256SUMS.txt`・署名付きの build provenance・SBOM（とその証明）を添えて公開（[リリース / Releases](#リリース--releases)） / On a `v*` tag: reruns CI, builds all five targets, and publishes the installers plus the portable Windows and Linux builds, with `SHA256SUMS.txt` and signed build provenance |
 
@@ -259,6 +260,15 @@ The `CI success` check aggregates every job. Pull requests that only touch docum
 
 `site/` は Hayate Reader の紹介のページ（日本語が `site/index.html`、英語が `site/en/index.html`）で、静的な HTML・CSS・画像だけです。`scripts/landing/build.py`（アプリごとの文言は `content.py`）が作り、生成した `site/` をコミットします。手で書き換えません。
 `site/` is the project page for Hayate Reader (Japanese at `site/index.html`, English at `site/en/index.html`), made only of static HTML, CSS and images. `scripts/landing/build.py` (the wording is in `content.py`) generates it, and the generated `site/` is committed. Do not edit it by hand.
+
+シリーズの欄（ページの上の行き来と、ページの最後のカード）は、hayate-shared リポジトリの `landing/` の写しが組みます。
+写しは `scripts/landing/shared/` にあり、写した元のコミットを `SOURCE` に書いてあるので、手では直しません。
+シリーズの一覧や印を変えるときは、hayate-shared の `main` で変えてから、そこで `python3 landing/sync.py put` に置き先として `scripts/landing/shared` を渡して写しと `SOURCE` を置き直し、`build.py` で `site/` を作り直します。
+`python3 scripts/landing/check.py` は、写しが `SOURCE` の記録どおりであることと、`site/` のシリーズの欄が写しから組んだものと同じであることを確かめ、CI の **Landing page series** も同じ検査を動かします。
+The series section (the row of links at the top of the page and the cards at the bottom) is built from a copy of `landing/` in the hayate-shared repository.
+The copy is in `scripts/landing/shared/`, and `SOURCE` records the commit it was copied from, so do not edit it by hand.
+To change the list of products or a mark, change it on `main` in hayate-shared, run `python3 landing/sync.py put` there with `scripts/landing/shared` as the destination to put the copy and `SOURCE` again, and regenerate `site/` with `build.py`.
+`python3 scripts/landing/check.py` checks that the copy is as `SOURCE` records and that the series section in `site/` is the same as the one built from the copy, and **Landing page series** in CI runs the same check.
 
 ```sh
 # ImageMagick の magick が要る (リポジトリの依存ではない)
