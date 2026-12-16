@@ -1,11 +1,13 @@
 """Hayate Reader の紹介ページの中身 (build.py が骨組みを作る)。文言は README.md・README.en.md から取る"""
 
-from build import ph, ph_html, band, series_section, story, figure, kbd, keys_table, link_list, more, speed_section
+from build import ph, ph_html, band, story, figure, kbd, keys_table, more, speed_section
+import series  # build が shared/ を import の道に足している
 
-FONT_DIRS = ["public/fonts/DokushoUD"]
 REPOSITORY = "https://github.com/hayatedayon/hayate-reader"
 LIBRARY = "https://hayatedayon.github.io/hayate-library/"
 FONTS = "https://hayatedayon.github.io/dokusho-ud-fonts/"
+
+_MINE = next(i for i in series.DATA["items"] if i["key"] == "reader")
 
 APP = {
     "name": "Hayate Reader",
@@ -17,13 +19,9 @@ APP = {
     "layout": "showcase",
     "key": "reader",
     "wordmark_accent": "#3b7bff",
-    "accent": {"light": {"accent": "#1f4fd6", "btn_bg": "#1f4fd6", "btn_ink": "#ffffff"},  # アイコンの暗い面の青。和紙の地・帯・カードの上で 5.3:1 以上、白い文字は 6.7:1
-               "dark": {"accent": "#5f93ff", "btn_bg": "#5f93ff", "btn_ink": "#0b1020"}},  # アイコンの明るい面 #3b7bff より少し明るい。墨の地・帯・カードの上で 5.3:1 以上
-    "series": [
-        {"key": "reader", "icon": "series-reader.svg", "name": "Hayate Reader", "url": {"ja": "https://hayatedayon.github.io/hayate-reader/", "en": "https://hayatedayon.github.io/hayate-reader/en/"}},
-        {"key": "library", "icon": "series-library.svg", "name": "Hayate Library", "url": {"ja": LIBRARY, "en": LIBRARY + "en/"}},
-        {"key": "fonts", "name": {"ja": "読書 UD", "en": "Dokusho UD"}, "url": {"ja": FONTS, "en": FONTS + "en/"}},
-    ],
+    # 差し色の文字用の色は、シリーズの一覧 (shared/series.json) の文字用の色。ボタンの文字は、ボタンの地の上で読める色
+    "accent": {"light": {"accent": _MINE["color"]["text"]["light"], "btn_bg": _MINE["color"]["text"]["light"], "btn_ink": "#ffffff"},
+               "dark": {"accent": _MINE["color"]["text"]["dark"], "btn_bg": _MINE["color"]["text"]["dark"], "btn_ink": "#0b1020"}},
     # スクリーンショットから切り出す画像 (box は x, y, 幅, 高さ。元の画素のまま) と、ページの OGP 画像 (1200x630)
     "crops": {
         # "dark" がある切り出しは、明暗で替わる 1 組 ("src" が明るいテーマ、"dark" が暗いテーマ。同じ本・位置・切り出し)。
@@ -65,7 +63,6 @@ APP = {
     "text": {
         "ja": {
             "name": "Hayate Reader",
-            "series_label": "Hayate シリーズ",
             "kind": "EPUB・コミック・|青空文庫リーダー",
             "headline": "<span>日本語の|縦書きを、</span><span>きれいに、|軽快に|読む。</span>",
             "points": ["縦書きと|ルビに対応", "ネットワーク通信を|しない", "Windows・macOS・|Linux で動く", "無料で|使える"],
@@ -94,11 +91,10 @@ APP = {
                 '「Hayate Reader」の名称とロゴ・アイコンは MIT ライセンスの対象ではありません。改変したものを配布するときは、名称とアイコンを変えてください'
                 '（<a href="' + REPOSITORY + '/blob/main/TRADEMARKS.md">TRADEMARKS.md</a>）。</p>'
                 '<p>画面は夏目漱石『吾輩は猫である』、ルイス・キャロル『不思議の国のアリス』とジョン・テニエルの挿し絵（いずれもパブリックドメイン）です。『見開きサンプル』の漫画は AI で生成しました。</p>'
-                '<p>このページの文字は <a href="' + FONTS + '">読書 UD</a> で組んでいます（<a href="assets/fonts/OFL.txt">SIL Open Font License 1.1</a>）。</p>'),
+                '<p>このページの文字は <a href="' + FONTS + '">読書 UD</a> で組んでいます（<a href="' + FONTS + 'OFL.txt">SIL Open Font License 1.1</a>）。</p>'),
         },
         "en": {
             "name": "Hayate Reader",
-            "series_label": "The Hayate series",
             "kind": "An EPUB, comic and Aozora Bunko reader",
             "headline": "Beautiful Japanese vertical text in a fast reader.",
             "points": ["Vertical text and ruby", "No network connections", "Runs on Windows, macOS and Linux", "Free to use"],
@@ -127,7 +123,7 @@ APP = {
                 'The name "Hayate Reader" and its logo and icon are not covered by it. If you distribute a modified version, change the name and the icon '
                 '(<a href="' + REPOSITORY + '/blob/main/TRADEMARKS.md">TRADEMARKS.md</a>).</p>'
                 '<p>The screens show Natsume Soseki\'s I Am a Cat and Lewis Carroll\'s Alice\'s Adventures in Wonderland with John Tenniel\'s illustrations (both in the public domain). The sample manga artwork is AI-generated.</p>'
-                '<p>This page is set in <a href="' + FONTS + 'en/">Dokusho UD</a> (<a href="../assets/fonts/OFL.txt">SIL Open Font License 1.1</a>).</p>'),
+                '<p>This page is set in <a href="' + FONTS + 'en/">Dokusho UD</a> (<a href="' + FONTS + 'OFL.txt">SIL Open Font License 1.1</a>).</p>'),
         },
     },
 }
@@ -344,12 +340,6 @@ def main_showcase(lang: str, imgs: dict) -> str:
                   '<p>現在のリリースはコード署名を行っていないため、初回起動時に OS の確認画面が表示されます。macOS は「システム設定」の「プライバシーとセキュリティ」で「このまま開く」を、Windows は確認の画面で「詳細情報」から「実行」を選びます。</p>')
         tested = '<p class="note">Linux（Wayland）と Windows（64bit・32bit）は実機で動作を確認しています。macOS 版は CI でビルドとテストを行っていて、実機での動作確認はこれからです。</p>'
         dl_h, series_h = "ダウンロードと|対応 OS", "Hayate シリーズ"
-        series_links = link_list([
-            (APP["pages"], "Hayate Reader", "このページ"),
-            (LIBRARY, "Hayate Library", "本棚。|本を探して、|お使いのリーダーで|開く"),
-            (FONTS, "読書 UD", "本を読むための|フォント。|Reader が|同梱しています"),
-            (REPOSITORY, "GitHub", "ソース、リリース、Issue"),
-        ])
     else:
         text = ('<p>Hayate Reader bundles <a href="' + FONTS + 'en/">Dokusho UD Mincho and Dokusho UD Gothic</a>, fonts for reading books. '
                 'They are Morisawa\'s BIZ UDMincho and BIZ UDGothic with only the Latin letters taken from BIZ UDP, the proportional version of the same design.</p>'
@@ -387,12 +377,6 @@ def main_showcase(lang: str, imgs: dict) -> str:
                   '<p>The current releases are not code-signed, so your OS shows a confirmation screen on first launch. On macOS, choose "Open Anyway" in System Settings under Privacy and Security. On Windows, choose "More info" and then "Run anyway".</p>')
         tested = '<p class="note">Linux (Wayland) and Windows (64-bit and 32-bit) have been tested on real machines. The macOS build is built and tested in CI, but has not yet been tried on a real Mac.</p>'
         dl_h, series_h = "Download and requirements", "The Hayate series"
-        series_links = link_list([
-            (APP["pages"] + "en/", "Hayate Reader", "This page"),
-            (LIBRARY + "en/", "Hayate Library", "A shelf for your books. Find a book and open it in your reader"),
-            (FONTS + "en/", "Dokusho UD", "Fonts for reading books, bundled with Reader"),
-            (REPOSITORY, "GitHub", "Source, releases and issues"),
-        ])
 
     # OS の表: 見ている人の OS の行を JavaScript が目立たせる (data-os)
     th = "".join(f'<th scope="col">{c}</th>' for c in head)
@@ -407,5 +391,5 @@ def main_showcase(lang: str, imgs: dict) -> str:
     parts.append(band(dl_h, dl_body, "download", alt=True, sub="Download"))
     parts.append(band(lib_sec[0], lib_sec[1], sub="With Library"))  # Library と使う: ダウンロードの後ろ
     gh = f'<p class="note"><a href="{REPOSITORY}">{t["github"]}</a></p>'
-    parts.append(band(series_h, series_section(APP["series"], "reader", lang, "" if ja else "../") + gh, alt=True, sub="The series"))
+    parts.append(band(series_h, series.cards("reader", lang, ("" if ja else "../") + "assets/") + gh, alt=True, sub="The series"))
     return "".join(parts)
