@@ -2,7 +2,6 @@
 
 from build import ph, ph_html, band, series_section, story, figure, kbd, keys_table, link_list, more, speed_section
 
-FONT_DIRS = ["public/fonts/DokushoUD"]
 REPOSITORY = "https://github.com/hayatedayon/hayate-reader"
 LIBRARY = "https://hayatedayon.github.io/hayate-library/"
 FONTS = "https://hayatedayon.github.io/dokusho-ud-fonts/"
@@ -94,7 +93,7 @@ APP = {
                 '「Hayate Reader」の名称とロゴ・アイコンは MIT ライセンスの対象ではありません。改変したものを配布するときは、名称とアイコンを変えてください'
                 '（<a href="' + REPOSITORY + '/blob/main/TRADEMARKS.md">TRADEMARKS.md</a>）。</p>'
                 '<p>画面は夏目漱石『吾輩は猫である』、ルイス・キャロル『不思議の国のアリス』とジョン・テニエルの挿し絵（いずれもパブリックドメイン）です。『見開きサンプル』の漫画は AI で生成しました。</p>'
-                '<p>このページの文字は <a href="' + FONTS + '">読書 UD</a> で組んでいます（<a href="assets/fonts/OFL.txt">SIL Open Font License 1.1</a>）。</p>'),
+                '<p>このページの文字は <a href="' + FONTS + '">読書 UD</a> で組んでいます（<a href="' + FONTS + 'OFL.txt">SIL Open Font License 1.1</a>）。</p>'),
         },
         "en": {
             "name": "Hayate Reader",
@@ -127,7 +126,7 @@ APP = {
                 'The name "Hayate Reader" and its logo and icon are not covered by it. If you distribute a modified version, change the name and the icon '
                 '(<a href="' + REPOSITORY + '/blob/main/TRADEMARKS.md">TRADEMARKS.md</a>).</p>'
                 '<p>The screens show Natsume Soseki\'s I Am a Cat and Lewis Carroll\'s Alice\'s Adventures in Wonderland with John Tenniel\'s illustrations (both in the public domain). The sample manga artwork is AI-generated.</p>'
-                '<p>This page is set in <a href="' + FONTS + 'en/">Dokusho UD</a> (<a href="../assets/fonts/OFL.txt">SIL Open Font License 1.1</a>).</p>'),
+                '<p>This page is set in <a href="' + FONTS + 'en/">Dokusho UD</a> (<a href="' + FONTS + 'OFL.txt">SIL Open Font License 1.1</a>).</p>'),
         },
     },
 }
